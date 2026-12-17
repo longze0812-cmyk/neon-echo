@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>霓虹回响 // NEON ECHO — 阶段 1 光影与材质测试台</title>
+  <style>
+    :root {
+      --bg-deep: #04080f;
+      --panel-bg: rgba(7, 14, 24, 0.72);
+      --panel-border: rgba(0, 232, 255, 0.28);
+      --cyan: #00e8ff;
+      --magenta: #ff2a85;
+      --amber: #ff8c24;
+      --text-main: #d8ecf8;
+      --text-dim: #7b9bb2;
+      --font-mono: "Cascadia Code", "Consolas", "SFMono-Regular", Menlo, monospace;
+      --font-sans: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      user-select: none;
+    }
+
+    #app {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #app canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* 赛博战术 GPU 烘焙加载遮罩 */
+    #loading-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(0, 232, 255, 0.12), transparent 55%),
+        radial-gradient(circle at 75% 75%, rgba(255, 42, 133, 0.08), transparent 45%),
+        #04080f;
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+
+    #loading-screen.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .loader-frame {
+      width: min(520px, 88vw);
+      padding: 26px 28px;
+      border: 1px solid rgba(0, 232, 255, 0.35);
+      background: rgba(6, 13, 24, 0.88);
+      box-shadow: 0 0 36px rgba(0, 232, 255, 0.14), inset 0 0 24px rgba(0, 232, 255, 0.04);
+      position: relative;
+    }
+
+    .loader-frame::before,
+    .loader-frame::after {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: var(--cyan);
+      border-style: solid;
+    }
+
+    .loader-frame::before {
+      top: -2px;
+      left: -2px;
+      border-width: 2px 0 0 2px;
+    }
+
+    .loader-frame::after {
+      bottom: -2px;
+      right: -2px;
+      border-width: 0 2px 2px 0;
+    }
+
+    .loader-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--cyan);
+      opacity: 0.85;
+      margin-bottom: 6px;
+    }
+
+    .loader-title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #eef9ff;
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .loader-title span {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--magenta);
+      letter-spacing: 0.18em;
+    }
+
+    .loader-bar-track {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(0, 232, 255, 0.24);
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+
+    .loader-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--cyan), #49f5ff 65%, var(--magenta));
+      box-shadow: 0 0 14px rgba(0, 232, 255, 0.75);
+      transition: width 0.08s linear;
+    }
+
+    .loader-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+      gap: 12px;
+    }
+
+    #loading-stage {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #loading-percent {
+      color: var(--cyan);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    /* 角落精简测试控制 UI（不影响画面观感，可隐藏） */
+    #hud-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 20;
+      transition: opacity 0.25s ease;
+    }
+
+    #hud-root.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .hud-badge {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(8px);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      pointer-events: auto;
+    }
+
+    .hud-badge .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+    }
+
+    .hud-badge .title {
+      color: #eef9ff;
+      font-weight: 700;
+    }
+
+    .hud-badge .metrics {
+      color: var(--text-dim);
+      border-left: 1px solid rgba(255, 255, 255, 0.14);
+      padding-left: 10px;
+    }
+
+    .hud-controls {
+      position: absolute;
+      top: 14px;
+      right: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(8px);
+      pointer-events: auto;
+    }
+
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .hud-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.14);
+      margin: 0 2px;
+    }
+
+    .hud-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-dim);
+      letter-spacing: 0.08em;
+      margin-right: 2px;
+    }
+
+    .hud-btn {
+      appearance: none;
+      border: 1px solid rgba(120, 175, 210, 0.25);
+      background: rgba(12, 24, 40, 0.65);
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .hud-btn:hover {
+      border-color: var(--cyan);
+      color: #ffffff;
+    }
+
+    .hud-btn.is-active {
+      background: rgba(0, 232, 255, 0.18);
+      border-color: var(--cyan);
+      color: var(--cyan);
+      box-shadow: 0 0 10px rgba(0, 232, 255, 0.22);
+    }
+
+    .hud-btn.is-accent.is-active,
+    .hud-btn.is-accent:hover {
+      border-color: var(--magenta);
+      color: #ff69ad;
+      background: rgba(255, 42, 133, 0.16);
+    }
+
+    #hud-restore {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 25;
+      display: none;
+      pointer-events: auto;
+      opacity: 0.55;
+    }
+
+    #hud-restore.is-visible {
+      display: block;
+    }
+
+    #hud-restore:hover {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="loading-screen" data-loading="true">
+    <div class="loader-frame">
+      <div class="loader-kicker">NEON ECHO // STAGE 01 GPU LOOKDEV PIPELINE</div>
+      <div class="loader-title">霓虹回响 <span>PBR GPU BAKER</span></div>
+      <div class="loader-bar-track">
+        <div class="loader-bar-fill" id="loading-bar"></div>
+      </div>
+      <div class="loader-meta">
+        <span id="loading-stage">INITIALIZING WEBGL2 CONTEXT...</span>
+        <span id="loading-percent">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="hud-root">
+    <div class="hud-badge">
+      <span class="dot"></span>
+      <span class="title">NEON ECHO · S1</span>
+      <span class="metrics" id="hud-metrics">FPS -- · DC -- · HIGH</span>
+    </div>
+
+    <div class="hud-controls">
+      <div class="hud-group" id="quality-group">
+        <span class="hud-label">GFX</span>
+        <button class="hud-btn" data-quality="low">LOW</button>
+        <button class="hud-btn" data-quality="medium">MED</button>
+        <button class="hud-btn is-active" data-quality="high">HIGH</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <div class="hud-group" id="preset-group">
+        <span class="hud-label">CAM</span>
+        <button class="hud-btn is-active" data-preset="0" title="天台全貌 + 全息巨塔">0</button>
+        <button class="hud-btn" data-preset="1" title="湿滑积水倒影特写">1</button>
+        <button class="hud-btn is-accent" data-preset="2" title="TestBench 5套PBR材质">TB</button>
+        <button class="hud-btn" data-preset="3" title="3块中英文霓虹灯牌">3</button>
+        <button class="hud-btn" data-preset="4" title="高角俯瞰天台工业密度">4</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <button class="hud-btn" id="hud-hide-btn" title="隐藏控制条 (快捷键 H)">HIDE</button>
+    </div>
+  </div>
+
+  <button class="hud-btn" id="hud-restore" title="显示控制条 (快捷键 H)">UI</button>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "neon-echo",
+  "version": "0.1.0",
+  "description": "《霓虹回响》（Neon Echo）- 纯代码单文件 3A 级 HTML 3D 赛博雨夜射击 Demo",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "vite": "^8.4.4",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}
