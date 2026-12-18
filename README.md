@@ -4,9 +4,9 @@
 
 > [!TIP]
 > ### 🎮 在线试玩 / Play Online
-> **在线试玩链接**：`待部署完成后填入（即将开启 GitHub Pages）`
+> **立即开玩**：👉 [**https://longze0812-cmyk.github.io/neon-echo/**](https://longze0812-cmyk.github.io/neon-echo/)
 >
-> 点击链接即可在桌面浏览器中直接畅玩，无需安装任何客户端或插件；也支持下载 [`docs/index.html`](docs/index.html) 断网双击离线运行。
+> 点击上方链接即可在桌面浏览器中直接畅玩，无需安装任何客户端或插件；也支持下载 [`docs/index.html`](docs/index.html) 断网双击离线运行。
 
 ---
 
