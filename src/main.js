@@ -38,7 +38,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.06;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 appEl.appendChild(renderer.domElement);
 
@@ -119,7 +119,10 @@ function applyCameraPreset(indexOrId) {
   }
 
   const preset = cameraPresets[safeIndex];
-  stage1?.setTestBenchVisible?.(safeIndex === 2);
+  const isTestBench = safeIndex === 2;
+  stage1?.setTestBenchVisible?.(isTestBench);
+  if (ai?.root) ai.root.visible = !isTestBench;
+  if (isTestBench) combatJuice?.clearAll?.();
   game?.enterDebugView(true);
   camera.fov = preset.fov || 50;
   camera.position.set(...preset.position);
@@ -133,6 +136,7 @@ function applyCameraPreset(indexOrId) {
 function applyStage4Shot(slotIndex) {
   if (!game) return null;
   stage1?.setTestBenchVisible?.(false);
+  if (ai?.root) ai.root.visible = true;
   const info = game.applyStage4Shot(slotIndex);
   renderOneFrameImmediate();
   return info;
@@ -154,12 +158,14 @@ const debugApi = initDebugInterface({
   hideLoadingScreen,
   startMission: (opts) => {
     stage1?.setTestBenchVisible?.(false);
+    if (ai?.root) ai.root.visible = true;
     game?.startMission(opts);
     renderOneFrameImmediate();
     return true;
   },
   enterBriefing: () => {
     stage1?.setTestBenchVisible?.(false);
+    if (ai?.root) ai.root.visible = true;
     game?.enterBriefing();
     renderOneFrameImmediate();
   },
@@ -238,6 +244,7 @@ async function bootstrap() {
     camera,
     fpsRifle,
     audio,
+    sampleFloorY: (x, z, curY) => level.collision.sampleFloor(x, z, curY, 0.24).y,
   });
 
   // 先建立回调桥，避免 ai 与 game 循环依赖
@@ -268,6 +275,10 @@ async function bootstrap() {
       hud.setMutedUI(m);
     },
     onSelectCameraPreset: (idx) => applyCameraPreset(idx),
+    onReturnFromDebug: () => {
+      if (ai?.root) ai.root.visible = true;
+      game?.exitDebugView();
+    },
   });
   hud.setQualityUI(currentQuality);
   hud.setSensitivityUI(currentSens);
@@ -307,10 +318,14 @@ async function bootstrap() {
 
   postfx = createPostProcessing(renderer, stage1.scene, camera, currentQuality);
 
-  // 预热编译全部着色器与特效池，确保开火和爆炸首帧丝滑零卡顿
+  // 预热编译全部着色器与特效池（短暂打开特效池可见性参与编译，编译后立刻清零隐藏节省闲置 DC）
   updateProgressUI(1.0, 'COMPILING HDR PIPELINE & COMBAT SHADERS...');
   fpsWeaponRig.visible = true;
+  combatJuice.root.children.forEach((child) => {
+    child.visible = true;
+  });
   renderer.compile(stage1.scene, camera);
+  combatJuice.clearAll();
   fpsWeaponRig.visible = false;
 
   stage1.update(0.016, 1.0);

@@ -9,11 +9,11 @@ export function loadSavedSensitivity() {
   try {
     const raw = window.localStorage.getItem(SENS_STORAGE_KEY);
     const num = Number(raw);
-    if (Number.isFinite(num) && num >= 0.2 && num <= 2.5) return num;
+    if (Number.isFinite(num) && num >= 0.05 && num <= 4.0) return num;
   } catch {
     // 忽略存储限制
   }
-  return 1.0;
+  return 0.8;
 }
 
 export function saveSensitivity(val) {
@@ -39,6 +39,7 @@ export function createHudController({
   onSensitivityChange,
   onToggleMute,
   onSelectCameraPreset,
+  onReturnFromDebug,
   onToggleDevBar,
 }) {
   const els = {
@@ -94,10 +95,15 @@ export function createHudController({
     damageArcLeft: document.getElementById('dmg-arc-left'),
     damageArcRight: document.getElementById('dmg-arc-right'),
     toastBanner: document.getElementById('tactical-toast'),
+    targetBar: document.getElementById('hud-target-bar'),
+    targetName: document.getElementById('hud-target-name'),
+    targetHp: document.getElementById('hud-target-hp'),
+    targetFill: document.getElementById('hud-target-fill'),
 
     // 默认隐藏的 F9 开发者工具条
     devBar: document.getElementById('dev-bar'),
     devMetrics: document.getElementById('dev-metrics'),
+    devReturnBtn: document.getElementById('dev-return-btn'),
     devCloseBtn: document.getElementById('dev-close-btn'),
 
     // 所有画质切换按钮（简报页 + 暂停菜单 + F9 调试栏联动）
@@ -110,6 +116,23 @@ export function createHudController({
   let dmgFlashIntensity = 0;
   const dmgArcLevels = { top: 0, bottom: 0, left: 0, right: 0 };
 
+  // 预创建 3 个固定罗盘标记节点（避免每帧 innerHTML 销毁重建 DOM 产生 GC 与回流抖动）
+  const compassPips = [];
+  if (els.compassMarkers) {
+    els.compassMarkers.textContent = '';
+    for (let i = 0; i < 3; i += 1) {
+      const pip = document.createElement('span');
+      pip.className = 'compass-pip';
+      pip.style.display = 'none';
+      const diamond = document.createElement('i');
+      diamond.textContent = '◆';
+      pip.appendChild(diamond);
+      pip.appendChild(document.createTextNode(String(i + 1)));
+      els.compassMarkers.appendChild(pip);
+      compassPips.push(pip);
+    }
+  }
+
   // 绑定按钮交互
   els.startBtn?.addEventListener('click', () => onStartMission?.());
   els.resumeBtn?.addEventListener('click', () => onResumeMission?.());
@@ -117,6 +140,7 @@ export function createHudController({
   els.victoryReplayBtn?.addEventListener('click', () => onRestartMission?.());
   els.defeatRetryBtn?.addEventListener('click', () => onRestartMission?.());
   els.pauseMuteBtn?.addEventListener('click', () => onToggleMute?.());
+  els.devReturnBtn?.addEventListener('click', () => onReturnFromDebug?.());
   els.devCloseBtn?.addEventListener('click', () => setDevBarVisible(false));
 
   els.sensSlider?.addEventListener('input', (e) => {
@@ -203,6 +227,19 @@ export function createHudController({
     dmgArcLevels.right = 0;
     toastTimer = 0;
     els.toastBanner?.classList.remove('is-visible');
+    els.targetBar?.classList.remove('is-visible');
+    syncDamageVisuals();
+  }
+
+  function decayFeedbackOnly(dt) {
+    if (dmgFlashIntensity > 0) {
+      dmgFlashIntensity = Math.max(0, dmgFlashIntensity - dt * 2.8);
+    }
+    for (const k of ['top', 'bottom', 'left', 'right']) {
+      if (dmgArcLevels[k] > 0) {
+        dmgArcLevels[k] = Math.max(0, dmgArcLevels[k] - dt * 2.6);
+      }
+    }
     syncDamageVisuals();
   }
 
@@ -252,14 +289,17 @@ export function createHudController({
       });
     }
 
-    // 3. 轻量目标方向罗盘（显示 3 座未摧毁干扰塔的相对角度和距离）
-    if (els.compassMarkers && state.jammers && state.playerPos) {
+    // 3. 轻量目标方向罗盘（复用预创建 DOM 节点，零每帧 innerHTML 分配）
+    if (compassPips.length && state.jammers && state.playerPos) {
       let nearest = null;
       let nearestDist = Infinity;
-      const markersHtml = [];
-      for (let i = 0; i < state.jammers.length; i += 1) {
+      for (let i = 0; i < compassPips.length; i += 1) {
+        const pip = compassPips[i];
         const j = state.jammers[i];
-        if (j.destroyed) continue;
+        if (!j || j.destroyed) {
+          pip.style.display = 'none';
+          continue;
+        }
         const dx = j.x - state.playerPos.x;
         const dz = j.z - state.playerPos.z;
         const dist = Math.hypot(dx, dz);
@@ -275,12 +315,10 @@ export function createHudController({
         // 将 [-PI/2, +PI/2] 映射到 [6%, 94%]（左侧为正 rel -> 向左偏移，右侧为负 rel -> 向右偏移）
         const clamped = Math.max(-1, Math.min(1, -rel / (Math.PI * 0.55)));
         const pct = 50 + clamped * 44;
-        const edgeClass = Math.abs(rel) > Math.PI * 0.52 ? ' is-edge' : '';
-        markersHtml.push(
-          `<span class="compass-pip${edgeClass}" style="left:${pct.toFixed(1)}%"><i>◆</i>${i + 1}</span>`
-        );
+        pip.style.display = '';
+        pip.style.left = `${pct.toFixed(1)}%`;
+        pip.classList.toggle('is-edge', Math.abs(rel) > Math.PI * 0.52);
       }
-      els.compassMarkers.innerHTML = markersHtml.join('');
 
       if (els.objectiveHint) {
         if (nearest) {
@@ -326,6 +364,22 @@ export function createHudController({
       els.reticleRoot.classList.toggle('is-target-weak', state.hoveredTargetKind === 'weakpoint');
       els.reticleRoot.classList.toggle('is-target-armor', state.hoveredTargetKind === 'armor');
       els.reticleRoot.classList.toggle('is-reloading', Boolean(state.reloading));
+      els.reticleRoot.classList.toggle('is-ads', (state.adsAlpha || 0) > 0.55);
+    }
+    // 7. 极简目标锁定血条
+    if (els.targetBar) {
+      const tInfo = state.targetInfo;
+      const showTarget = Boolean(tInfo && tInfo.hp > 0);
+      els.targetBar.classList.toggle('is-visible', showTarget);
+      if (showTarget) {
+        els.targetBar.classList.toggle('is-hostile', !tInfo.isJammer);
+        if (els.targetName) els.targetName.textContent = tInfo.label;
+        if (els.targetHp) els.targetHp.textContent = `${Math.ceil(tInfo.hp)} / ${tInfo.maxHp}`;
+        if (els.targetFill) {
+          const pct = Math.max(0, Math.min(100, (tInfo.hp / Math.max(1, tInfo.maxHp)) * 100));
+          els.targetFill.style.width = `${pct.toFixed(1)}%`;
+        }
+      }
     }
     if (els.hitmarker) {
       const showHm = Boolean(state.hitmarkerFrozen) || (state.hitmarkerTimer || 0) > 0.005;
@@ -382,6 +436,7 @@ export function createHudController({
     showToast,
     triggerDamageIndicator,
     clearFeedback,
+    decayFeedbackOnly,
     updateCombatHud,
     showVictoryStats,
     showDefeatStats,

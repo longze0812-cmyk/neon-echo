@@ -338,49 +338,6 @@ export class PartCollector {
 }
 
 /**
- * Canvas 2D 黑黄工业斜纹警示带纹理（带做旧磨损与细微边框）
- */
-function createHazardStripeTexture(anisotropy = 4) {
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-
-  ctx.fillStyle = '#181a1e';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.fillStyle = '#e69516';
-  const step = 64;
-  for (let x = -size; x < size * 2; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x, size);
-    ctx.lineTo(x + step * 0.48, size);
-    ctx.lineTo(x + step * 0.48 + size, 0);
-    ctx.lineTo(x + size, 0);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  for (let i = 0; i < 160; i++) {
-    const sx = (i * 193) % size;
-    const sy = (i * 317) % size;
-    const sw = 6 + (i % 20);
-    const sh = 2 + (i % 4);
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(18, 22, 28, 0.36)' : 'rgba(255, 224, 165, 0.14)';
-    ctx.fillRect(sx, sy, sw, sh);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = anisotropy;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
  * 创建工业编号与战术铭牌贴花（Canvas 2D 专用文字/编号纹理）
  */
 export function createStencilDecalTexture({
@@ -463,9 +420,8 @@ export function createStencilDecalTexture({
  */
 export function createHeroMaterials(bakedAssets) {
   const { pbr } = bakedAssets;
-  const hazardTex = createHazardStripeTexture(8);
 
-  // 1. 统一湿滑 CNC 硬表面 PBR 材质（逐顶点 metalness + roughness + 线性色值，单 Draw Call 呈现全套金属/烤漆/聚合物层次）
+  // 1. 统一湿滑 CNC 硬表面 PBR 材质（逐顶点 metalness + roughness + 线性色值 + 斜纹警示 + HDR 发光，单 Draw Call 呈现全套材质）
   const heroPbr = applyWetSurfaceShader(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -481,45 +437,7 @@ export function createHeroMaterials(bakedAssets) {
     { wetness: 0.64, rainStreakStrength: 0.15, splashHeight: 0.2, useVertexPbrProps: true }
   );
 
-  // 2. 黑黄斜纹警示装甲（哨戒炮三脚液压腿、干扰塔基座裙板）
-  const hazardStripe = applyWetSurfaceShader(
-    new THREE.MeshStandardMaterial({
-      map: hazardTex,
-      roughnessMap: pbr.brushedSteel.roughnessMap,
-      normalMap: pbr.brushedSteel.normalMap,
-      normalScale: new THREE.Vector2(0.50, 0.50),
-      metalness: 0.26,
-      roughness: 0.64,
-      envMapIntensity: 1.15,
-    }),
-    { wetness: 0.68, rainStreakStrength: 0.16, splashHeight: 0.3 }
-  );
-
-  // 3. 统一 HDR 顶点色微发光指示灯合批材质（单 Draw Call 呈现青/红/琥珀/洋红/暖白精准溢光）
-  const heroEmissive = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    toneMapped: true,
-  });
-
-  // 4. 光学反射镜片 / 约束玻璃罩
-  const opticGlass = applyWetSurfaceShader(
-    new THREE.MeshStandardMaterial({
-      color: 0x2688a8,
-      roughnessMap: pbr.frostedGlass.roughnessMap,
-      normalMap: pbr.frostedGlass.normalMap,
-      normalScale: new THREE.Vector2(0.22, 0.22),
-      metalness: 0.12,
-      roughness: 0.12,
-      transparent: true,
-      opacity: 0.30,
-      envMapIntensity: 2.1,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-    { wetness: 0.78, rainStreakStrength: 0.25, frostedGlass: true }
-  );
-
+  // 2. 约束玻璃罩（干扰塔能量核护管）
   const containmentGlass = applyWetSurfaceShader(
     new THREE.MeshStandardMaterial({
       color: 0x6ab4cc,
@@ -538,16 +456,65 @@ export function createHeroMaterials(bakedAssets) {
     { wetness: 0.84, rainStreakStrength: 0.45, frostedGlass: true }
   );
 
+  // 3. 共享多实例敌人编号贴花材质（4 架无人机 / 3 座哨戒炮共用，避免重复生成 5 套冗余 CanvasTexture 与材质）
+  const droneStencilTex = createStencilDecalTexture({
+    width: 384,
+    height: 128,
+    bg: '#161f29',
+    border: '#ff3450',
+    accent: '#ff8c24',
+    kicker: 'SECURITY UNIT // AUTONOMOUS',
+    title: 'AEGIS-04',
+    sub: 'PATROL · SECTOR 07',
+    showHazardBar: true,
+  });
+  const droneStencil = new THREE.MeshStandardMaterial({
+    map: droneStencilTex,
+    roughnessMap: pbr.brushedSteel.roughnessMap,
+    normalMap: pbr.brushedSteel.normalMap,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: droneStencilTex,
+    emissiveIntensity: 0.28,
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+
+  const turretAmmoTex = createStencilDecalTexture({
+    width: 384,
+    height: 160,
+    bg: '#18212b',
+    border: '#ff8c24',
+    accent: '#ff2a48',
+    kicker: 'BASTION MK-III // AUTO-LOCK',
+    title: '6.8MM · 400',
+    sub: 'HIGH-VELOCITY PULSE BELT',
+    showHazardBar: true,
+  });
+  const turretAmmo = new THREE.MeshStandardMaterial({
+    map: turretAmmoTex,
+    roughnessMap: pbr.brushedSteel.roughnessMap,
+    normalMap: pbr.brushedSteel.normalMap,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: turretAmmoTex,
+    emissiveIntensity: 0.22,
+    roughness: 0.56,
+    metalness: 0.34,
+  });
+
   return {
     heroPbr,
-    hazardStripe,
-    heroEmissive,
-    opticGlass,
     containmentGlass,
+    droneStencil,
+    turretAmmo,
     armorLight: heroPbr,
     armorSlate: heroPbr,
     dispose() {
-      hazardTex.dispose();
+      droneStencilTex.dispose();
+      droneStencil.dispose();
+      turretAmmoTex.dispose();
+      turretAmmo.dispose();
+      heroPbr.dispose();
+      containmentGlass.dispose();
     },
   };
 }

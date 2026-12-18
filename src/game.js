@@ -49,7 +49,10 @@ export function createGameController({
 
   // 模式状态机：'briefing' | 'playing' | 'paused' | 'victory' | 'defeat' | 'debug'
   let mode = 'briefing';
+  let prevModeBeforeDebug = 'briefing';
   let showcaseFrozen = false;
+  let victoryPending = false;
+  let victoryDelayTimer = -1;
 
   // 玩家运动与视角状态
   const playerPos = level.playerSpawn.position.clone();
@@ -64,6 +67,11 @@ export function createGameController({
   let walkBobAmp = 0;
   let landDip = 0;
   let baseFov = 62;
+  const adsFov = 44;
+  const adsPos = new THREE.Vector3(0.0, -0.10575, -0.132);
+  const adsRot = new THREE.Euler(0.0, 0.0, 0.0, 'YXZ');
+  let isAdsHeld = false;
+  let adsAlpha = 0;
 
   // 玩家生存与护盾自动回充
   let health = MAX_HEALTH;
@@ -89,6 +97,7 @@ export function createGameController({
   let recoilVelPitch = 0;
   let recoilYaw = 0;
   let recoilRoll = 0;
+  let recoilPitchAccum = 0;
   let boltTravel = 0;
   let hitstopTimer = 0;
 
@@ -101,6 +110,8 @@ export function createGameController({
   let hitmarkerKind = 'armor';
   let hitmarkerFrozen = false;
   let hoveredTargetKind = null;
+  let lockedTarget = null;
+  let lockedTargetTimer = 0;
 
   // 实战任务统计
   let missionTime = 0;
@@ -132,9 +143,12 @@ export function createGameController({
   const tmpPlayerEye = new THREE.Vector3();
   const tmpPlayerCenter = new THREE.Vector3();
   const tmpSeg = new THREE.Vector3();
+  const tmpClosestPt = new THREE.Vector3();
+  const tmpWeaponPos = new THREE.Vector3();
+  const tmpWeaponRot = new THREE.Euler(0, 0, 0, 'YXZ');
 
   // =========================================================================
-  // 敌方能量弹与玩家/掩体碰撞回调（绑定至 combatJuice）
+  // 敌方能量弹与玩家/掩体碰撞回调（绑定至 combatJuice，采用连续线段最近点防穿透 Tunneling）
   // =========================================================================
   combatJuice.setEnemyBoltHandler((bolt) => {
     tmpSeg.subVectors(bolt.pos, bolt.prevPos);
@@ -142,17 +156,18 @@ export function createGameController({
     if (stepLen < 1e-5) return null;
     tmpSeg.divideScalar(stepLen);
 
-    // 1. 掩体阻挡（躲在掩体后面绝不会被打中！）
+    // 1. 掩体阻挡（躲在掩体或斜坡后面绝不会被打中！）
     const solidHit = level.collision.raycastSolid(bolt.prevPos, tmpSeg, stepLen + 0.08);
     if (solidHit) {
       return { hit: true, kind: 'solid', point: solidHit.point, normal: solidHit.normal };
     }
 
-    // 2. 命中玩家躯干胶囊
-    if (mode === 'playing' && !showcaseFrozen) {
+    // 2. 命中玩家躯干（连续线段到躯干中心的最短距离，杜绝掉帧高速穿身）
+    if (mode === 'playing' && !showcaseFrozen && !victoryPending) {
       tmpPlayerCenter.set(playerPos.x, playerPos.y + 1.05, playerPos.z);
-      const dist = bolt.pos.distanceTo(tmpPlayerCenter);
-      if (dist < 0.72) {
+      const proj = Math.max(0, Math.min(stepLen, tmpClosestPt.subVectors(tmpPlayerCenter, bolt.prevPos).dot(tmpSeg)));
+      tmpClosestPt.copy(bolt.prevPos).addScaledVector(tmpSeg, proj);
+      if (tmpClosestPt.distanceToSquared(tmpPlayerCenter) < 0.72 * 0.72) {
         onPlayerDamaged(bolt.damage, bolt.sourcePos);
         return { hit: true, kind: 'player' };
       }
@@ -165,13 +180,33 @@ export function createGameController({
   }
 
   function setSensitivity(val) {
-    mouseSensitivity = Math.max(0.2, Math.min(2.5, Number(val) || 1.0));
+    mouseSensitivity = Math.max(0.05, Math.min(4.0, Number(val) || 0.8));
   }
 
   function clearKeys() {
     for (const k of Object.keys(keys)) keys[k] = false;
     isTriggerHeld = false;
+    isAdsHeld = false;
     burstCounter = 0;
+  }
+
+  function formatTargetInfo(entity) {
+    if (!entity || entity.destroyed || entity.hp <= 0) return null;
+    if (entity.type === 'jammer') {
+      return {
+        label: `${entity.code} · ${entity.zoneName}`,
+        hp: entity.hp,
+        maxHp: entity.maxHp,
+        isJammer: true,
+      };
+    }
+    const label = entity.type === 'drone' ? `AEGIS-04 无人机 · ${entity.zoneName}` : `自动哨戒炮 · ${entity.zoneName}`;
+    return {
+      label,
+      hp: entity.hp,
+      maxHp: entity.maxHp,
+      isJammer: false,
+    };
   }
 
   function requestPointerLockSafe() {
@@ -201,7 +236,7 @@ export function createGameController({
   // 玩家受击、胜利与失败状态流转
   // =========================================================================
   function onPlayerDamaged(amount, sourcePos) {
-    if (mode !== 'playing' || health <= 0) return;
+    if (mode !== 'playing' || victoryPending || health <= 0) return;
     health = Math.max(0, health - amount);
     timeSinceLastHit = 0;
     shieldRecharging = false;
@@ -233,11 +268,11 @@ export function createGameController({
       hud.showToast('全部 3/3 信号干扰塔已摧毁 // 巨塔信号恢复脉冲启动！', 'cyan', 4.0);
       stage1.setTowerRestored(1.0);
       audio.playVictory();
-      // 稍留 1.4 秒让玩家欣赏巨塔恢复脉冲，再呼出战报结算
+      // 立即解除残余敌军敌对状态并启用帧同步倒计时，杜绝演出期被击杀或重开竞态
+      ai.standDownAll?.();
       if (mode === 'playing' && !showcaseFrozen) {
-        window.setTimeout(() => {
-          if (mode === 'playing') triggerVictory();
-        }, 1350);
+        victoryPending = true;
+        victoryDelayTimer = 1.35;
       }
     } else {
       hud.showToast(`${jammer.code}（${jammer.zoneName}）已摧毁 // ${destroyedCount} / ${totalCount}`, 'amber', 3.0);
@@ -254,6 +289,7 @@ export function createGameController({
     clearKeys();
     exitPointerLockSafe();
     fpsWeaponRig.visible = false;
+    hud.clearFeedback();
     stage1.setTowerRestored(1.0);
 
     const accuracy = shotsFired > 0 ? shotsHit / shotsFired : 0;
@@ -271,6 +307,7 @@ export function createGameController({
     clearKeys();
     exitPointerLockSafe();
     fpsWeaponRig.visible = false;
+    hud.clearFeedback();
     audio.playDefeat();
     hud.showDefeatStats({
       jammersDestroyed: ai.getDestroyedJammerCount(),
@@ -283,6 +320,8 @@ export function createGameController({
   function resetMissionState() {
     showcaseFrozen = false;
     hitmarkerFrozen = false;
+    victoryPending = false;
+    victoryDelayTimer = -1;
     combatJuice.setFrozen(false);
     combatJuice.clearAll();
     ai.resetAll();
@@ -318,10 +357,14 @@ export function createGameController({
     recoilVelPitch = 0;
     recoilYaw = 0;
     recoilRoll = 0;
+    recoilPitchAccum = 0;
+    adsAlpha = 0;
     boltTravel = 0;
     crosshairSpread = 0;
     hitmarkerTimer = 0;
     hoveredTargetKind = null;
+    lockedTarget = null;
+    lockedTargetTimer = 0;
 
     missionTime = 0;
     shotsFired = 0;
@@ -372,6 +415,9 @@ export function createGameController({
   }
 
   function enterDebugView(enableOrbit = true) {
+    if (mode !== 'debug') {
+      prevModeBeforeDebug = mode;
+    }
     showcaseFrozen = false;
     hitmarkerFrozen = false;
     combatJuice.setFrozen(false);
@@ -381,6 +427,29 @@ export function createGameController({
     controls.enabled = Boolean(enableOrbit);
     fpsWeaponRig.visible = false;
     hud.setScreenMode('clean');
+  }
+
+  function exitDebugView() {
+    if (mode !== 'debug') return false;
+    stage1?.setTestBenchVisible?.(false);
+    controls.enabled = false;
+    if (prevModeBeforeDebug === 'playing' || prevModeBeforeDebug === 'paused') {
+      mode = 'paused';
+      fpsWeaponRig.visible = true;
+      camera.fov = baseFov;
+      camera.updateProjectionMatrix();
+      applyCameraFromPlayer();
+      hud.setScreenMode('paused');
+    } else if (prevModeBeforeDebug === 'victory') {
+      mode = 'victory';
+      hud.setScreenMode('victory');
+    } else if (prevModeBeforeDebug === 'defeat') {
+      mode = 'defeat';
+      hud.setScreenMode('defeat');
+    } else {
+      enterBriefing();
+    }
+    return true;
   }
 
   // =========================================================================
@@ -416,9 +485,11 @@ export function createGameController({
     boltTravel = 1.0;
     crosshairSpread = Math.min(1.0, crosshairSpread + 0.30);
 
-    // 轻微真实枪口上抬
+    // 轻微真实枪口上抬（全息开镜 ADS 时后坐更稳，停火后支持柔和回正）
     if (!showcaseFrozen) {
-      playerPitch = Math.min(1.38, playerPitch + 0.0042);
+      const kick = adsAlpha > 0.5 ? 0.0024 : 0.0040;
+      playerPitch = Math.min(1.38, playerPitch + kick);
+      recoilPitchAccum = Math.min(0.065, recoilPitchAccum + kick);
     }
 
     camera.updateMatrixWorld(true);
@@ -430,7 +501,8 @@ export function createGameController({
     if (!hit) {
       tmpRayOrigin.copy(camera.position);
       camera.getWorldDirection(tmpRayDir);
-      const spreadAngle = Math.min(0.015, Math.max(0, burstCounter - 1) * 0.0022);
+      const adsSpreadMul = 1.0 - adsAlpha * 0.58;
+      const spreadAngle = Math.min(0.015, Math.max(0, burstCounter - 1) * 0.0022) * adsSpreadMul;
       if (spreadAngle > 0.0001) {
         tmpRayDir.x += (Math.random() - 0.5) * spreadAngle;
         tmpRayDir.y += (Math.random() - 0.5) * spreadAngle;
@@ -469,6 +541,8 @@ export function createGameController({
 
       const dmg = isWeak ? 54 : 24;
       ai.applyDamage(hit.entity, dmg, hit.point, isWeak);
+      lockedTarget = hit.entity.destroyed ? null : hit.entity;
+      lockedTargetTimer = hit.entity.destroyed ? 0 : 1.5;
 
       hitmarkerKind = isWeak ? 'weakpoint' : 'armor';
       hitmarkerTimer = isWeak ? 0.22 : 0.16;
@@ -606,22 +680,30 @@ export function createGameController({
     swayY *= swayDecay;
     swayRoll *= swayDecay;
 
-    const breathX = Math.sin(elapsed * 1.45) * 0.0022;
-    const breathY = Math.sin(elapsed * 2.90) * 0.0018;
-    const walkX = Math.cos(walkBobPhase) * 0.009 * walkBobAmp;
-    const walkY = Math.abs(Math.sin(walkBobPhase)) * -0.010 * walkBobAmp;
-    const sprintTilt = isSprinting && !reloading && !isTriggerHeld ? 1.0 : 0.0;
+    const adsDamp = 1.0 - adsAlpha * 0.62;
+    const breathX = Math.sin(elapsed * 1.45) * 0.0022 * adsDamp;
+    const breathY = Math.sin(elapsed * 2.90) * 0.0018 * adsDamp;
+    const walkX = Math.cos(walkBobPhase) * 0.009 * walkBobAmp * adsDamp;
+    const walkY = Math.abs(Math.sin(walkBobPhase)) * -0.010 * walkBobAmp * adsDamp;
+    const sprintTilt = isSprinting && !reloading && !isTriggerHeld && adsAlpha < 0.2 ? 1.0 : 0.0;
 
-    const pos = fpsBasePos.clone();
-    const rot = fpsBaseRot.clone();
+    // 腰射与全息开镜 ADS 姿态平滑插值（精确对准 opticGroup 全息瞄具中心）
+    const pos = tmpWeaponPos.lerpVectors(fpsBasePos, adsPos, adsAlpha);
+    const rot = tmpWeaponRot.set(
+      THREE.MathUtils.lerp(fpsBaseRot.x, adsRot.x, adsAlpha),
+      THREE.MathUtils.lerp(fpsBaseRot.y, adsRot.y, adsAlpha),
+      THREE.MathUtils.lerp(fpsBaseRot.z, adsRot.z, adsAlpha),
+      'YXZ'
+    );
 
-    pos.x += breathX + swayX + walkX - sprintTilt * 0.022;
-    pos.y += breathY + swayY + walkY - recoilZ * 0.12 - landDip * 0.35 - sprintTilt * 0.026;
-    pos.z += recoilZ + sprintTilt * 0.015;
+    const recoilVis = 1.0 - adsAlpha * 0.58;
+    pos.x += breathX + swayX * adsDamp + walkX - sprintTilt * 0.022;
+    pos.y += breathY + swayY * adsDamp + walkY - recoilZ * 0.12 * recoilVis - landDip * 0.35 * adsDamp - sprintTilt * 0.026;
+    pos.z += recoilZ * (1.0 - adsAlpha * 0.45) + sprintTilt * 0.015;
 
-    rot.x += recoilPitch - sprintTilt * 0.08;
-    rot.y += recoilYaw + sprintTilt * 0.14;
-    rot.z += swayRoll + recoilRoll + sprintTilt * 0.10;
+    rot.x += recoilPitch * recoilVis - sprintTilt * 0.08;
+    rot.y += recoilYaw * recoilVis + sprintTilt * 0.14;
+    rot.z += (swayRoll + recoilRoll) * recoilVis + sprintTilt * 0.10;
 
     fpsRifle.magazineGroup.position.copy(magRestPos);
     fpsRifle.magazineGroup.rotation.copy(magRestRot);
@@ -662,28 +744,42 @@ export function createGameController({
   const onMouseMove = (ev) => {
     if (mode !== 'playing' || showcaseFrozen) return;
     if (document.pointerLockElement !== domElement) return;
-    const scale = 0.0021 * mouseSensitivity;
+    const adsSensMul = 1.0 - adsAlpha * 0.45;
+    // 降低基准转向系数并扩宽至 0.05×–4.00×（最低档比旧版低约 11 倍，适配高 DPI 鼠标精准控枪）
+    const scale = 0.00095 * mouseSensitivity * adsSensMul;
     const dx = ev.movementX || 0;
     const dy = ev.movementY || 0;
 
-    playerYaw -= dx * scale;
-    playerPitch = Math.max(-1.38, Math.min(1.38, playerPitch - dy * scale));
+    const turnX = dx * scale;
+    const turnY = dy * scale;
+    playerYaw -= turnX;
+    playerPitch = Math.max(-1.38, Math.min(1.38, playerPitch - turnY));
+    if (dy > 0) recoilPitchAccum = 0; // 玩家主动下拉压枪时停止自动回正，避免手感冲突
 
-    swayX = Math.max(-0.024, Math.min(0.024, swayX - dx * 0.00024));
-    swayY = Math.max(-0.018, Math.min(0.018, swayY + dy * 0.00020));
-    swayRoll = Math.max(-0.045, Math.min(0.045, swayRoll - dx * 0.00055));
+    // 武器惯性摆动与实际转向角联动，避免高 DPI 低灵敏度下枪身异常乱甩
+    swayX = Math.max(-0.024, Math.min(0.024, swayX - turnX * 0.13));
+    swayY = Math.max(-0.018, Math.min(0.018, swayY + turnY * 0.11));
+    swayRoll = Math.max(-0.045, Math.min(0.045, swayRoll - turnX * 0.28));
   };
 
   const onMouseDown = (ev) => {
-    if (mode !== 'playing' || ev.button !== 0 || ev.target !== domElement) return;
-    audio.unlock();
-    if (document.pointerLockElement !== domElement) {
-      requestPointerLockSafe();
+    if (mode !== 'playing' || ev.target !== domElement) return;
+    if (ev.button === 2) {
+      ev.preventDefault();
+      isAdsHeld = true;
+      return;
     }
+    if (ev.button !== 0) return;
+    audio.unlock();
     if (showcaseFrozen) {
       showcaseFrozen = false;
       hitmarkerFrozen = false;
       combatJuice.setFrozen(false);
+    }
+    // 未处于指针锁定时，首次点击仅重新锁定鼠标而不误开一枪
+    if (document.pointerLockElement !== domElement && domElement.requestPointerLock) {
+      requestPointerLockSafe();
+      return;
     }
     isTriggerHeld = true;
     burstCounter = 0;
@@ -696,7 +792,13 @@ export function createGameController({
     if (ev.button === 0) {
       isTriggerHeld = false;
       burstCounter = 0;
+    } else if (ev.button === 2) {
+      isAdsHeld = false;
     }
+  };
+
+  const onContextMenu = (ev) => {
+    if (mode === 'playing') ev.preventDefault();
   };
 
   const onKeyDown = (ev) => {
@@ -713,6 +815,8 @@ export function createGameController({
         pauseMission();
       } else if (mode === 'paused') {
         resumeMission();
+      } else if (mode === 'debug') {
+        exitDebugView();
       }
     }
   };
@@ -732,6 +836,7 @@ export function createGameController({
 
   window.addEventListener('mousemove', onMouseMove);
   domElement.addEventListener('mousedown', onMouseDown);
+  domElement.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -745,8 +850,10 @@ export function createGameController({
       // 开始简报背景：电影级缓动运镜，展现雨夜天台、3 座干扰塔脉冲光柱与远处全息巨塔
       if (!showcaseFrozen) {
         const orbit = Math.sin(elapsed * 0.16) * 4.5;
-        camera.fov = 52;
-        camera.updateProjectionMatrix();
+        if (Math.abs(camera.fov - 52) > 0.01) {
+          camera.fov = 52;
+          camera.updateProjectionMatrix();
+        }
         camera.position.set(5.2 + orbit, 4.6 + Math.sin(elapsed * 0.24) * 0.45, 16.5);
         camera.lookAt(0.2, 5.2, -16.0);
       }
@@ -757,8 +864,10 @@ export function createGameController({
     if (mode === 'victory') {
       if (!showcaseFrozen) {
         const sway = Math.sin(elapsed * 0.22) * 3.8;
-        camera.fov = 52;
-        camera.updateProjectionMatrix();
+        if (Math.abs(camera.fov - 52) > 0.01) {
+          camera.fov = 52;
+          camera.updateProjectionMatrix();
+        }
         camera.position.set(2.8 + sway, 4.8, 12.2);
         camera.lookAt(0.4, 15.5, -52.0);
       }
@@ -767,6 +876,9 @@ export function createGameController({
     }
 
     if (mode === 'paused' || mode === 'defeat' || mode === 'debug') {
+      if (mode === 'paused' || mode === 'defeat') {
+        hud.decayFeedbackOnly?.(dt);
+      }
       if (mode === 'debug') {
         ai.update(dt, elapsed, { playerEyePos: null, combatActive: false });
       }
@@ -777,11 +889,14 @@ export function createGameController({
     if (!showcaseFrozen) {
       missionTime += dt;
 
-      // 1. 第一人称移动、冲刺、跳跃与斜坡/高台/掩体物理碰撞
+      // 1. 第一人称移动、冲刺、跳跃与斜坡/高台/掩体物理碰撞（全息开镜 ADS 时减速稳枪）
       const moveFwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
       const moveSide = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-      const isSprinting = Boolean((keys.ShiftLeft || keys.ShiftRight) && moveFwd > 0 && !isTriggerHeld);
-      const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+      const wantAds = isAdsHeld && !reloading;
+      const isSprinting = Boolean((keys.ShiftLeft || keys.ShiftRight) && moveFwd > 0 && !isTriggerHeld && !wantAds);
+      const targetAds = wantAds ? 1.0 : 0.0;
+      adsAlpha += (targetAds - adsAlpha) * Math.min(1, dt * 13.0);
+      const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED * (1.0 - adsAlpha * 0.34);
 
       tmpForward.set(-Math.sin(playerYaw), 0, -Math.cos(playerYaw));
       tmpRight.set(Math.cos(playerYaw), 0, -Math.sin(playerYaw));
@@ -844,11 +959,22 @@ export function createGameController({
       landDip *= Math.exp(-dt * 14.0);
       hurtRoll *= Math.exp(-dt * 10.0);
 
-      // 冲刺轻微拓宽视野增强速度感
-      const targetFov = isSprinting ? baseFov + 4.5 : baseFov;
+      // 冲刺轻微拓宽视野 / 右键全息开镜平滑拉近视野
+      const targetFov = adsAlpha > 0.02
+        ? THREE.MathUtils.lerp(baseFov, adsFov, adsAlpha)
+        : isSprinting
+          ? baseFov + 4.5
+          : baseFov;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8.0);
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 11.0);
         camera.updateProjectionMatrix();
+      }
+
+      // 停火后柔和枪口回正（回落 45% 累积上抬，提升连射控枪爽感）
+      if (!isTriggerHeld && fireCooldown <= 0 && recoilPitchAccum > 0.0002) {
+        const recStep = Math.min(recoilPitchAccum, dt * 0.075);
+        playerPitch = Math.max(-1.38, playerPitch - recStep * 0.45);
+        recoilPitchAccum -= recStep;
       }
 
       applyCameraFromPlayer();
@@ -879,6 +1005,15 @@ export function createGameController({
       camera.getWorldDirection(tmpRayDir);
       const hover = ai.raycastCombat(camera.position, tmpRayDir, 68);
       hoveredTargetKind = hover?.entity ? hover.kind : null;
+      if (hover?.entity && !hover.entity.destroyed) {
+        lockedTarget = hover.entity;
+        lockedTargetTimer = 1.4;
+      } else if (lockedTargetTimer > 0) {
+        lockedTargetTimer = Math.max(0, lockedTargetTimer - dt);
+        if (lockedTargetTimer <= 0 || lockedTarget?.destroyed) {
+          lockedTarget = null;
+        }
+      }
 
       if (isTriggerHeld && fireCooldown <= 0 && !reloading) {
         fireSingleShot();
@@ -889,9 +1024,20 @@ export function createGameController({
       updateWeaponTransform(dt, elapsed, isSprinting);
       fpsRifle.update(dt, elapsed);
 
-      // 4. 更新全部敌人 AI（传入玩家实时眼睛坐标）
-      tmpPlayerEye.set(playerPos.x, playerPos.y + PLAYER_EYE_HEIGHT, playerPos.z);
-      ai.update(dt, elapsed, { playerEyePos: tmpPlayerEye, combatActive: true });
+      // 4. 更新全部敌人 AI（1.8s 开局空降观察缓冲期，玩家开火后或超时即刻接敌；演出期自动停火）
+      if (victoryPending) {
+        ai.update(dt, elapsed, { playerEyePos: null, combatActive: false });
+        victoryDelayTimer -= dt;
+        if (victoryDelayTimer <= 0) {
+          victoryPending = false;
+          triggerVictory();
+          return;
+        }
+      } else {
+        const dropInGraceOver = missionTime >= 1.8 || shotsFired > 0;
+        tmpPlayerEye.set(playerPos.x, playerPos.y + PLAYER_EYE_HEIGHT, playerPos.z);
+        ai.update(dt, elapsed, { playerEyePos: tmpPlayerEye, combatActive: dropInGraceOver });
+      }
     } else {
       fpsRifle.update(dt, elapsed);
     }
@@ -913,6 +1059,8 @@ export function createGameController({
         reloadProgress: reloading ? Math.min(1, reloadTime / RELOAD_DURATION) : 0,
         crosshairSpread,
         hoveredTargetKind,
+        adsAlpha,
+        targetInfo: formatTargetInfo(lockedTarget),
         hitmarkerTimer,
         hitmarkerKind,
         hitmarkerFrozen,
@@ -1099,9 +1247,9 @@ export function createGameController({
       const jammer1 = ai.jammers[0];
       ai.destroyJammer(jammer1, { silent: true, scale: 1.35 });
       combatJuice.spawnShockwave(jammer1.spawnPos.clone().add(new THREE.Vector3(0, 1.9, 0)), {
-        startRadius: 1.2,
-        endRadius: 8.6,
-        maxAge: 0.44,
+        startRadius: 1.0,
+        endRadius: 6.2,
+        maxAge: 0.42,
         horizontal: false,
         colorHex: 0xff7818,
       });
@@ -1206,6 +1354,7 @@ export function createGameController({
   function dispose() {
     window.removeEventListener('mousemove', onMouseMove);
     domElement.removeEventListener('mousedown', onMouseDown);
+    domElement.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
@@ -1219,6 +1368,7 @@ export function createGameController({
     pauseMission,
     resumeMission,
     enterDebugView,
+    exitDebugView,
     setSensitivity,
     fireSingleShot,
     startReload,

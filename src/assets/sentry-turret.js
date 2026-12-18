@@ -411,28 +411,34 @@ export function createSentryTurret(materials, options = {}) {
   radarCol.addBox('emissiveRed', 0.024, 0.024, 0.024, { pos: [0, 0.122, 0], bevel: 0.003 });
   radarCol.buildInto(radarGroup, materials, { castShadow: false, receiveShadow, namePrefix: 'turret_radar' });
 
-  // 弹链箱与武器舱侧面战术铭牌（Canvas 2D）
-  const ammoBoxTex = createStencilDecalTexture({
-    width: 384,
-    height: 160,
-    bg: '#18212b',
-    border: '#ff8c24',
-    accent: '#ff2a48',
-    kicker: 'BASTION MK-III // AUTO-LOCK',
-    title: '6.8MM · 400',
-    sub: 'HIGH-VELOCITY PULSE BELT',
-    showHazardBar: true,
-  });
-  const ammoBoxMat = new THREE.MeshStandardMaterial({
-    map: ammoBoxTex,
-    roughnessMap: materials.armorSlate.roughnessMap,
-    normalMap: materials.armorSlate.normalMap,
-    emissive: new THREE.Color(0xffffff),
-    emissiveMap: ammoBoxTex,
-    emissiveIntensity: 0.22,
-    roughness: 0.56,
-    metalness: 0.34,
-  });
+  // 弹链箱与武器舱侧面战术铭牌（优先复用 heroMaterials 共享材质，省纹理与材质切换）
+  let ownedAmmoTex = null;
+  let ownedAmmoMat = null;
+  let ammoBoxMat = materials.turretAmmo;
+  if (!ammoBoxMat) {
+    ownedAmmoTex = createStencilDecalTexture({
+      width: 384,
+      height: 160,
+      bg: '#18212b',
+      border: '#ff8c24',
+      accent: '#ff2a48',
+      kicker: 'BASTION MK-III // AUTO-LOCK',
+      title: '6.8MM · 400',
+      sub: 'HIGH-VELOCITY PULSE BELT',
+      showHazardBar: true,
+    });
+    ownedAmmoMat = new THREE.MeshStandardMaterial({
+      map: ownedAmmoTex,
+      roughnessMap: materials.armorSlate.roughnessMap,
+      normalMap: materials.armorSlate.normalMap,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: ownedAmmoTex,
+      emissiveIntensity: 0.22,
+      roughness: 0.56,
+      metalness: 0.34,
+    });
+    ammoBoxMat = ownedAmmoMat;
+  }
   const ammoPlaqueGeo = new THREE.PlaneGeometry(0.18, 0.075);
   ammoPlaqueGeo.rotateY(Math.PI * 0.5);
   ammoPlaqueGeo.translate(0.354, -0.038, 0.01);
@@ -540,7 +546,8 @@ export function createSentryTurret(materials, options = {}) {
     setDestroyed,
     update,
     dispose() {
-      ammoBoxTex.dispose();
+      ownedAmmoTex?.dispose();
+      ownedAmmoMat?.dispose();
       lockLaserGeo.dispose();
       lockLaserMat.dispose();
     },

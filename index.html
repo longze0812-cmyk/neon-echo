@@ -494,7 +494,7 @@
     }
 
     .pause-slider-wrap input[type="range"] {
-      width: 150px;
+      width: 190px;
       accent-color: var(--cyan);
       cursor: pointer;
     }
@@ -721,6 +721,75 @@
     #tactical-toast.is-visible {
       opacity: 1;
       transform: translateX(-50%) translateY(0);
+    }
+
+    /* 极简目标锁定血条（瞄准或命中敌人/干扰塔时淡入，脱靶 1.4s 淡出） */
+    #hud-target-bar {
+      position: absolute;
+      top: 62px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 244px;
+      padding: 6px 10px 7px;
+      background: linear-gradient(135deg, rgba(6, 14, 26, 0.78), rgba(6, 14, 26, 0.45));
+      border: 1px solid rgba(255, 142, 38, 0.42);
+      border-left: 2px solid var(--amber);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      transition: opacity 0.16s ease;
+      pointer-events: none;
+    }
+
+    #hud-target-bar.is-visible {
+      opacity: 1;
+    }
+
+    #hud-target-bar.is-hostile {
+      border-color: rgba(255, 51, 82, 0.46);
+      border-left-color: var(--danger);
+    }
+
+    .target-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+    }
+
+    #hud-target-name {
+      color: #f0f9ff;
+      font-weight: 700;
+    }
+
+    #hud-target-hp {
+      color: #ffd39c;
+      font-weight: 600;
+    }
+
+    #hud-target-bar.is-hostile #hud-target-hp {
+      color: #ff9aaa;
+    }
+
+    .target-bar-track {
+      height: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    #hud-target-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #ff7a18, #ff2a7c);
+      box-shadow: 0 0 8px rgba(255, 118, 38, 0.65);
+      transition: width 0.08s linear;
+    }
+
+    #hud-target-bar.is-hostile #hud-target-fill {
+      background: linear-gradient(90deg, #ff2a48, #ff7a42);
+      box-shadow: 0 0 8px rgba(255, 42, 72, 0.65);
     }
 
     /* 左下角：紧凑护盾/生命条 */
@@ -953,6 +1022,14 @@
       opacity: 0.25;
     }
 
+    #fps-reticle.is-ads .reticle-ticks {
+      opacity: 0;
+    }
+
+    #fps-reticle.is-ads .reticle-dot {
+      opacity: 0;
+    }
+
     .reticle-dot {
       position: absolute;
       top: 0;
@@ -962,13 +1039,13 @@
       transform: translate(-50%, -50%);
       border-radius: 50%;
       background: var(--reticle-color);
-      box-shadow: 0 0 6px var(--reticle-color);
+      box-shadow: 0 0 0 1px rgba(2, 8, 16, 0.85), 0 0 6px var(--reticle-color);
     }
 
     .reticle-tick {
       position: absolute;
       background: var(--reticle-color);
-      box-shadow: 0 0 5px rgba(0, 232, 255, 0.52);
+      box-shadow: 0 0 0 1px rgba(2, 8, 16, 0.78), 0 0 5px rgba(0, 232, 255, 0.52);
     }
 
     .reticle-tick.top {
@@ -1137,7 +1214,7 @@
         <div class="key-chip"><kbd>WASD</kbd><span>战术移动</span></div>
         <div class="key-chip"><kbd>SHIFT</kbd><span>冲刺推进</span></div>
         <div class="key-chip"><kbd>SPACE</kbd><span>跳跃攀台</span></div>
-        <div class="key-chip"><kbd>LMB</kbd><span>脉冲射击</span></div>
+        <div class="key-chip"><kbd>LMB / RMB</kbd><span>射击 / 全息瞄准</span></div>
         <div class="key-chip"><kbd>R</kbd><span>战术换弹</span></div>
         <div class="key-chip"><kbd>ESC</kbd><span>暂停 / 设置</span></div>
       </div>
@@ -1176,6 +1253,16 @@
     </div>
 
     <div id="tactical-toast" data-accent="cyan"></div>
+
+    <div id="hud-target-bar">
+      <div class="target-header">
+        <span id="hud-target-name">JAMMER-01</span>
+        <span id="hud-target-hp">240 / 240</span>
+      </div>
+      <div class="target-bar-track">
+        <div id="hud-target-fill"></div>
+      </div>
+    </div>
 
     <div id="hud-health-panel">
       <div class="vital-header">
@@ -1237,8 +1324,8 @@
       <div class="pause-row">
         <span>鼠标灵敏度</span>
         <div class="pause-slider-wrap">
-          <input type="range" id="pause-sens-slider" min="0.25" max="2.2" step="0.05" value="1.0" />
-          <span id="pause-sens-value">1.00×</span>
+          <input type="range" id="pause-sens-slider" min="0.05" max="4.00" step="0.05" value="0.80" />
+          <span id="pause-sens-value">0.80×</span>
         </div>
       </div>
 
@@ -1325,6 +1412,7 @@
     <button class="dev-btn" data-preset="0">HERO</button>
     <button class="dev-btn" data-preset="2">TB</button>
     <button class="dev-btn" data-preset="5">ARENA</button>
+    <button class="dev-btn" id="dev-return-btn">EXIT VIEW</button>
     <button class="dev-btn" id="dev-close-btn">× F9</button>
   </div>
 

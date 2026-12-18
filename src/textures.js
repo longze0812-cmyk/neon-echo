@@ -349,9 +349,13 @@ function buildBakeFragmentShader(materialKey, channel) {
     return /* glsl */ `
       ${GLSL_NOISE_COMMON}
       ${matCode}
+      vec3 linearToSrgb(vec3 c) {
+        c = max(c, vec3(0.0));
+        return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+      }
       void main() {
-        vec3 col = evalAlbedo(vUv) + vec3(ditherByte(vUv));
-        gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
+        vec3 col = linearToSrgb(evalAlbedo(vUv)) + vec3(ditherByte(vUv));
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `;
   }
@@ -443,7 +447,7 @@ export async function bakePBRTexturesAsync(renderer, onProgress) {
           generateMipmaps: true,
         });
         rt.texture.anisotropy = maxAniso;
-        rt.texture.colorSpace = ch === 'albedo' ? THREE.LinearSRGBColorSpace : THREE.NoColorSpace;
+        rt.texture.colorSpace = ch === 'albedo' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
 
         const bakeMat = new THREE.ShaderMaterial({
           vertexShader: /* glsl */ `

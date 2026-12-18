@@ -105,54 +105,44 @@ function createAmmoCounterDisplay() {
 }
 
 /**
- * Canvas 2D 全息反射瞄具复合镜片贴图（融合淡青防反光光学镀膜 + 发光全息准星，单 Draw Call 无双层透明排序瑕疵）
+ * Canvas 2D 全息反射瞄具镜片贴图（高分辨率 512px 100% 无框通透镜片 + 锐利开放式战术准星）
  */
 function createHoloReticleTexture() {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
-  // 淡青光学反射镀膜底色 + 边缘微亮玻璃倒影
-  const glassGrad = ctx.createLinearGradient(0, 0, size, size);
-  glassGrad.addColorStop(0, 'rgba(30, 175, 215, 0.24)');
-  glassGrad.addColorStop(0.5, 'rgba(12, 95, 130, 0.12)');
-  glassGrad.addColorStop(1, 'rgba(42, 200, 235, 0.22)');
-  ctx.fillStyle = glassGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = 'rgba(105, 235, 255, 0.32)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, size - 6, size - 6);
-
+  // 镜片视区 100% 晶体级透明（无矩形边框溢光、无发白蒙层），完全不遮挡远距目标与弱点！
   const c = size / 2;
-  ctx.strokeStyle = '#00f2ff';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(32, 246, 255, 0.90)';
   ctx.shadowColor = '#00e8ff';
-  ctx.shadowBlur = 10;
-  ctx.lineWidth = 4;
+  ctx.shadowBlur = 6;
+  ctx.lineWidth = 2.8;
 
-  // 四段断续外环
+  // 四段大口径开放式弧形瞄准环（宽阔无遮挡中心视野）
   const arcs = [
-    [0.2, 1.37],
-    [1.77, 2.94],
-    [3.34, 4.51],
-    [4.91, 6.08],
+    [0.26, 1.31],
+    [1.83, 2.88],
+    [3.40, 4.45],
+    [4.97, 6.02],
   ];
   for (const [a0, a1] of arcs) {
     ctx.beginPath();
-    ctx.arc(c, c, 74, a0, a1);
+    ctx.arc(c, c, 98, a0, a1);
     ctx.stroke();
   }
 
-  // 十字刻度线
-  ctx.lineWidth = 3;
+  // 外侧纤细水平/垂直引导刻度
+  ctx.lineWidth = 2.6;
   const ticks = [
-    [c - 96, c, c - 56, c],
-    [c + 56, c, c + 96, c],
-    [c, c - 96, c, c - 56],
-    [c, c + 56, c, c + 96],
+    [c - 150, c, c - 110, c],
+    [c + 110, c, c + 150, c],
+    [c, c - 136, c, c - 110],
+    [c, c + 110, c, c + 148],
   ];
   for (const [x0, y0, x1, y1] of ticks) {
     ctx.beginPath();
@@ -161,19 +151,26 @@ function createHoloReticleTexture() {
     ctx.stroke();
   }
 
-  // 下方测距副点
-  ctx.fillStyle = '#ff3b7f';
+  // 下方微细测距副点
+  ctx.fillStyle = 'rgba(255, 76, 138, 0.90)';
   ctx.shadowColor = '#ff2a85';
+  ctx.shadowBlur = 5;
   ctx.beginPath();
-  ctx.arc(c, c + 30, 3.5, 0, Math.PI * 2);
+  ctx.arc(c, c + 46, 2.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // 中心高亮准星青白焦点
-  ctx.fillStyle = '#98ffff';
+  // 中心外青光晕 + 锐利纯白针尖焦点（亮暗背景下都清晰锁定弱点）
+  ctx.fillStyle = 'rgba(0, 240, 255, 0.72)';
   ctx.shadowColor = '#00f2ff';
-  ctx.shadowBlur = 12;
+  ctx.shadowBlur = 10;
   ctx.beginPath();
-  ctx.arc(c, c, 6.5, 0, Math.PI * 2);
+  ctx.arc(c, c, 5.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowBlur = 4;
+  ctx.beginPath();
+  ctx.arc(c, c, 3.0, 0, Math.PI * 2);
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -434,11 +431,10 @@ export function createPulseRifle(materials, options = {}) {
     });
   }
 
-  // 折叠式机械前准星（护木最前端）
-  bodyCol.addBox('gunmetal', 0.022, 0.012, 0.026, { pos: [0, 0.075, -0.382], bevel: 0.002 });
-  bodyCol.addBox('titanium', 0.004, 0.018, 0.010, { pos: [-0.009, 0.088, -0.386], bevel: 0.001 });
-  bodyCol.addBox('titanium', 0.004, 0.018, 0.010, { pos: [0.009, 0.088, -0.386], bevel: 0.001 });
-  bodyCol.addBox('emissiveCyan', 0.0025, 0.010, 0.003, { pos: [0, 0.087, -0.386], bevel: 0.0004 });
+  // 折叠收平式备用机械前准星（低矮卧倒于护木前端，开镜 ADS 时绝不遮挡全息视窗下沿）
+  bodyCol.addBox('gunmetal', 0.022, 0.008, 0.028, { pos: [0, 0.072, -0.382], bevel: 0.0018 });
+  bodyCol.addBox('titanium', 0.016, 0.0045, 0.016, { pos: [0, 0.077, -0.378], bevel: 0.001 });
+  bodyCol.addBox('emissiveCyan', 0.0025, 0.003, 0.004, { pos: [0, 0.0785, -0.384], bevel: 0.0004 });
 
   // =========================================================================
   // 4. 精密车削重型枪管 + 下方导气管 + 多腔侧向制退器
@@ -614,50 +610,50 @@ export function createPulseRifle(materials, options = {}) {
   bodyCol.addBox('emissiveCyan', 0.003, 0.004, 0.042, { pos: [-0.034, 0.028, -0.042], bevel: 0.0005 });
 
   // =========================================================================
-  // 7. 全息反射瞄具静态外框直接合批至 bodyCol（极简纤薄 CNC 镂空护罩，省 3 Draw Calls）
+  // 7. 宽视野全景全息反射瞄具（超薄短筒 CNC 护框 + 大口径通透视窗，ADS 视野宽阔清晰）
   // =========================================================================
   const opticOffset = [0, 0.068, -0.032];
   const opTemp = new PartCollector();
   // 快拆导轨底座 + 侧锁杆
-  opTemp.addBox('gunmetal', 0.034, 0.012, 0.098, { pos: [0, 0.006, 0], bevel: 0.0022, uvScale: 6.0 });
-  opTemp.addBox('titanium', 0.007, 0.009, 0.030, { pos: [-0.020, 0.006, 0.010], bevel: 0.0014 });
-  opTemp.addBox('accentOrange', 0.005, 0.007, 0.009, { pos: [-0.021, 0.006, -0.020], bevel: 0.001 });
+  opTemp.addBox('gunmetal', 0.042, 0.012, 0.094, { pos: [0, 0.006, 0], bevel: 0.0022, uvScale: 6.0 });
+  opTemp.addBox('titanium', 0.007, 0.009, 0.030, { pos: [-0.024, 0.006, 0.010], bevel: 0.0014 });
+  opTemp.addBox('accentOrange', 0.005, 0.007, 0.009, { pos: [-0.025, 0.006, -0.020], bevel: 0.001 });
 
-  // 纤薄高精中空装甲瞄具护框（大通透视窗，清晰展示内部全息准星，告别厚重块状感）
+  // 超宽全景开放式装甲瞄具护框（极窄 2.6mm 边框 + 22mm 浅筒深，彻底告别隧道遮挡感）
   const hoodOuter = [
-    [-0.023, 0.010],
-    [0.023, 0.010],
-    [0.025, 0.042],
-    [0.016, 0.056],
-    [-0.016, 0.056],
-    [-0.025, 0.042],
+    [-0.0308, 0.010],
+    [0.0308, 0.010],
+    [0.0338, 0.052],
+    [0.0248, 0.0638],
+    [-0.0248, 0.0638],
+    [-0.0338, 0.052],
   ];
   const hoodInner = [
-    [-0.0185, 0.0155],
-    [0.0185, 0.0155],
-    [0.0205, 0.0405],
-    [0.013, 0.051],
-    [-0.013, 0.051],
-    [-0.0205, 0.0405],
+    [-0.0278, 0.0140],
+    [0.0278, 0.0140],
+    [0.0308, 0.0512],
+    [0.0228, 0.0612],
+    [-0.0228, 0.0612],
+    [-0.0308, 0.0512],
   ];
   opTemp.add(
     'gunmetal',
-    createExtrudedProfile(hoodOuter, 0.064, { bevel: 0.002, holes: [hoodInner], uvScale: 6.0 }),
+    createExtrudedProfile(hoodOuter, 0.022, { bevel: 0.0011, holes: [hoodInner], uvScale: 6.0 }),
     { pos: [0, 0, -0.006] }
   );
-  // 瞄具顶部纤细浅钛灰遮光檐 + 侧加强棱线
-  opTemp.addBox('armorLight', 0.034, 0.005, 0.076, { pos: [0, 0.057, -0.008], bevel: 0.0015, uvScale: 6.0 });
-  opTemp.addBox('armorSlate', 0.004, 0.018, 0.044, { pos: [-0.025, 0.030, 0.002], bevel: 0.001 });
-  opTemp.addBox('armorSlate', 0.004, 0.018, 0.044, { pos: [0.025, 0.030, 0.002], bevel: 0.001 });
-  // 风偏/高低归零钛银旋钮
-  opTemp.addCyl('titanium', 0.0055, 0.0055, 0.009, 12, {
-    pos: [0.027, 0.032, -0.012],
+  // 瞄具顶部极薄钛灰防眩饰条 + 侧加强棱线
+  opTemp.addBox('armorLight', 0.044, 0.0024, 0.025, { pos: [0, 0.0652, -0.0065], bevel: 0.0008, uvScale: 6.0 });
+  opTemp.addBox('armorSlate', 0.0030, 0.018, 0.020, { pos: [-0.0336, 0.032, -0.006], bevel: 0.0007 });
+  opTemp.addBox('armorSlate', 0.0030, 0.018, 0.020, { pos: [0.0336, 0.032, -0.006], bevel: 0.0007 });
+  // 风偏/归零钛银旋钮（置于侧面与底座后端，不占视窗空间）
+  opTemp.addCyl('titanium', 0.0050, 0.0050, 0.008, 12, {
+    pos: [0.035, 0.032, -0.006],
     rot: [0, 0, Math.PI * 0.5],
   });
-  opTemp.addCyl('titanium', 0.0055, 0.0055, 0.007, 12, {
-    pos: [0.0, 0.061, -0.020],
+  opTemp.addCyl('titanium', 0.0048, 0.0048, 0.006, 12, {
+    pos: [0.015, 0.013, 0.022],
   });
-  opTemp.addBox('emissiveCyan', 0.008, 0.0025, 0.0025, { pos: [-0.014, 0.016, 0.028], bevel: 0.0004 });
+  opTemp.addBox('emissiveCyan', 0.010, 0.0025, 0.0025, { pos: [-0.015, 0.0135, 0.010], bevel: 0.0004 });
 
   for (const [bKey, geos] of opTemp.buckets.entries()) {
     for (const g of geos) {
@@ -669,19 +665,18 @@ export function createPulseRifle(materials, options = {}) {
 
   bodyCol.buildInto(receiverGroup, materials, { castShadow, receiveShadow, namePrefix: 'rifle_body' });
 
-  // 合并光学镀膜玻璃镜片与全息发光准星为单 Draw Call（更干净通透，消除双层透明叠加）
+  // 合并光学镜片与全息发光准星为单 Draw Call（大口径匹配宽视窗，零倾斜视差畸变）
   const reticleTex = createHoloReticleTexture();
   const reticleMat = new THREE.MeshBasicMaterial({
     map: reticleTex,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.94,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.032), reticleMat);
-  reticleMesh.position.set(0, 0.034, -0.015);
-  reticleMesh.rotation.x = 0.06;
+  const reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.043), reticleMat);
+  reticleMesh.position.set(0, 0.03775, -0.006);
   opticGroup.add(reticleMesh);
 
   // =========================================================================

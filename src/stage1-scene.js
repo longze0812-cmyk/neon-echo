@@ -105,6 +105,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       puddleScale: 0.9,
       rainStreakStrength: 0.42,
       neonReflectStrength: 0.0,
+      instUvDensity: 0.42,
     }
   );
 
@@ -123,6 +124,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       puddleStrength: 0.14,
       rainStreakStrength: 0.62,
       splashHeight: 0.55,
+      instUvDensity: 0.48,
     }
   );
 
@@ -141,6 +143,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       puddleStrength: 0.16,
       rainStreakStrength: 0.72,
       splashHeight: 0.45,
+      instUvDensity: 0.58,
     }
   );
 
@@ -149,16 +152,17 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       map: pbr.corrugated.map,
       roughnessMap: pbr.corrugated.roughnessMap,
       normalMap: pbr.corrugated.normalMap,
-      normalScale: new THREE.Vector2(1.6, 1.6),
+      normalScale: new THREE.Vector2(1.35, 1.35),
       metalness: 0.76,
       roughness: 0.90,
-      envMapIntensity: 1.32,
+      envMapIntensity: 1.24,
     }),
     {
       wetness: 0.82,
       puddleStrength: 0.0,
       rainStreakStrength: 0.82,
       splashHeight: 0.7,
+      instUvDensity: 0.46,
     }
   );
 
@@ -193,7 +197,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       roughness: 0.54,
       envMapIntensity: 1.25,
     }),
-    { wetness: 0.7, rainStreakStrength: 0.4 }
+    { wetness: 0.7, rainStreakStrength: 0.4, instUvDensity: 0.55 }
   );
 
   const matHazardYellow = applyWetSurfaceShader(
@@ -206,7 +210,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
       roughness: 0.68,
       envMapIntensity: 1.0,
     }),
-    { wetness: 0.75, rainStreakStrength: 0.5 }
+    { wetness: 0.75, rainStreakStrength: 0.5, instUvDensity: 0.5 }
   );
 
   // 远景摩天楼材质（叠加程序化窗格灯带 emissiveMap，层次感瞬间拉满）
@@ -285,11 +289,10 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
   addPointLight(0x00dcf5, 13, 16, [-5.4, 3.2, -5.0], { speed: 5.2, amp: 0.05, phase: 0.2 }, 1.9);
   // 2) 「高压危险」下方暖琥珀/橙黄地面补光
   addPointLight(0xff8418, 16, 13.5, [-5.9, 1.45, -3.2], { speed: 8.6, amp: 0.07, phase: 1.7 }, 1.9);
-  // 3) 「天台停机坪」下方洋红地面补光
-  addPointLight(0xff2480, 15, 14.0, [-3.6, 1.55, -7.7], { speed: 4.1, amp: 0.05, phase: 3.1 }, 1.9);
+  // 3) 「天台停机坪」下方洋红地面补光（适度克制，保留沥青表面质感）
+  addPointLight(0xff2480, 11.0, 13.5, [-3.6, 1.55, -7.7], { speed: 4.1, amp: 0.05, phase: 3.1 }, 1.95);
   // 右侧空调与配电工业区暖琥珀钠灯
   addPointLight(0xff9630, 14, 17, [7.6, 3.8, -4.0], null, 1.85);
-  let testBenchLight = null;
   if (!expandedArena) {
     addPointLight(0x38c0f5, 7, 12, [7.4, 2.4, 2.0], null, 2.0);
     // 材质测试台均衡三点 Lookdev 雕塑光 + MAT-01 专属补光
@@ -298,11 +301,8 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
     addPointLight(0xa4dcff, 4.8, 11, [0.0, 3.5, 8.8], null, 1.9);
     addPointLight(0x98d8ff, 5.2, 6.2, [-3.25, 1.78, 7.85], null, 2.0);
     addPointLight(0xffb466, 3.2, 4.8, [-4.35, 1.65, 5.95], null, 2.0);
-  } else {
-    // 扩建战区模式下，TestBench 默认隐藏不占 DC 与视野，仅在 showTestBench() 时点亮显示
-    testBenchLight = addPointLight(0x88dcff, 0, 14.0, [0.0, 3.0, 24.4], null, 1.85);
-    testBenchLight.visible = false;
   }
+  // 注：扩建模式下不再动态切换额外 PointLight，避免切换 TestBench 触发全场景着色器重编译卡顿
 
   // =========================================================================
   // 3. 天台主结构切片（扩建战区模式下无缝延展至 56m × 56m，保持同等地面 UV 精度）
@@ -389,16 +389,27 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
   gNorthBulkhead.translate(-9.4, 2.7, -10.8);
   const gKioskBase = scaleUV(new THREE.BoxGeometry(3.4, 1.05, 4.8), 1.6, 1.0);
   gKioskBase.translate(10.6, 0.525, 0.6);
-  const steelBuildings = new THREE.Mesh(mergeParts([gPenthouseRoof, gNorthBulkhead, gKioskBase]), matBrushedSteel);
+  // 观察亭内部暗色值班操控台与机柜轮廓（合批入 steelBuildings，0 额外 Draw Call，彻底消除纯蓝方块违和感）
+  const gKioskConsole = scaleUV(new THREE.BoxGeometry(1.75, 1.25, 3.2), 1.2, 1.0);
+  gKioskConsole.translate(10.95, 1.68, 0.6);
+  const gKioskColumn1 = scaleUV(new THREE.BoxGeometry(0.16, 2.0, 0.16), 0.5, 1.2);
+  gKioskColumn1.translate(8.98, 2.04, -1.72);
+  const gKioskColumn2 = scaleUV(new THREE.BoxGeometry(0.16, 2.0, 0.16), 0.5, 1.2);
+  gKioskColumn2.translate(8.98, 2.04, 2.86);
+  const steelBuildings = new THREE.Mesh(
+    mergeParts([gPenthouseRoof, gNorthBulkhead, gKioskBase, gKioskConsole, gKioskColumn1, gKioskColumn2]),
+    matBrushedSteel
+  );
   steelBuildings.castShadow = true;
   steelBuildings.receiveShadow = true;
   scene.add(steelBuildings);
 
+  // 观察亭内低调内嵌终端屏幕微光灯带（透过磨砂雨滴玻璃散发克制层次，而非实心荧光蓝块）
   const kioskInnerGlow = new THREE.Mesh(
-    new THREE.BoxGeometry(2.2, 1.15, 3.3),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x00b8d8).multiplyScalar(0.95) })
+    new THREE.BoxGeometry(0.14, 0.34, 2.35),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x1688a8).multiplyScalar(0.85) })
   );
-  kioskInnerGlow.position.set(10.7, 2.0, 0.6);
+  kioskInnerGlow.position.set(10.02, 2.18, 0.6);
   scene.add(kioskInnerGlow);
 
   // 合并观察亭两块磨砂玻璃为一个 Mesh 节省 Draw Call
@@ -471,7 +482,14 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
     { pos: [7.8, 0.82, -1.6], scale: [0.78, 1.64, 0.95] },
     { pos: [4.2, 0.56, -12.6], scale: [1.3, 1.12, 0.82] },
   ];
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 1), matPaintedMetal, [...acBodyTransforms, ...elecBoxTransforms]));
+  scene.add(
+    createInstanced(
+      scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 1),
+      matPaintedMetal,
+      [...acBodyTransforms, ...elecBoxTransforms],
+      { castShadow: !expandedArena }
+    )
+  );
 
   const bollardTransforms = [
     { pos: [-6.15, 0.44, -4.6], scale: [0.11, 0.88, 0.11] },
@@ -655,21 +673,33 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
   );
   scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, signDarkHardware, { castShadow: !expandedArena }));
 
+  // 合并全部 3 色霓虹玻璃灯管与停机坪地灯至单一 instanceColor InstancedMesh（3 DC -> 1 DC）
   const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
-  scene.add(
-    createInstanced(tubeGeo, beaconMatCyan, [...padBeacons, ...tubesByColor.cyan], {
-      castShadow: false,
-      receiveShadow: false,
-    })
-  );
-  scene.add(createInstanced(tubeGeo, beaconMatMagenta, tubesByColor.magenta, { castShadow: false, receiveShadow: false }));
-  scene.add(createInstanced(tubeGeo, beaconMatAmber, tubesByColor.amber, { castShadow: false, receiveShadow: false }));
+  const allBeacons = [
+    ...padBeacons.map((t) => ({ ...t, hex: 0x00e6ff, intensity: 2.15 })),
+    ...tubesByColor.cyan.map((t) => ({ ...t, hex: 0x00e6ff, intensity: 2.15 })),
+    ...tubesByColor.magenta.map((t) => ({ ...t, hex: 0xff227d, intensity: 2.20 })),
+    ...tubesByColor.amber.map((t) => ({ ...t, hex: 0xff861a, intensity: 2.25 })),
+  ];
+  const mergedTubeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: true });
+  const mergedTubeInst = createInstanced(tubeGeo, mergedTubeMat, allBeacons, {
+    castShadow: false,
+    receiveShadow: false,
+  });
+  const tmpTubeCol = new THREE.Color();
+  for (let i = 0; i < allBeacons.length; i += 1) {
+    tmpTubeCol.setHex(allBeacons[i].hex).multiplyScalar(allBeacons[i].intensity);
+    mergedTubeInst.setColorAt(i, tmpTubeCol);
+  }
+  if (mergedTubeInst.instanceColor) mergedTubeInst.instanceColor.needsUpdate = true;
+  scene.add(mergedTubeInst);
 
   // =========================================================================
   // 6. 5 套 GPU 烘焙 PBR 材质测试台（100% 完整入画、零悬浮托架、合并几何体仅 5 Draw Calls）
   // =========================================================================
   const testBenchGroup = new THREE.Group();
-  const benchZOffset = expandedArena ? 15.6 : 0;
+  // 扩建模式下落在 Z = 18.0（机位 2 在 Z = 23.95，完全处于南侧女儿墙 Z=25.55 内侧且 100% 无遮挡！）
+  const benchZOffset = expandedArena ? 11.8 : 0;
   testBenchGroup.position.set(0, 0, benchZOffset);
   if (expandedArena) {
     testBenchGroup.visible = false;
@@ -678,10 +708,6 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
 
   function setTestBenchVisible(visible) {
     testBenchGroup.visible = Boolean(visible);
-    if (testBenchLight) {
-      testBenchLight.visible = Boolean(visible);
-      testBenchLight.intensity = visible ? 14.0 : 0;
-    }
   }
 
   const benchBase = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(8.6, 0.14, 2.0), 4, 1), matBrushedSteel);
@@ -790,13 +816,13 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
     envMapIntensity: 1.0,
   });
 
-  // 合并巨塔多级粗野派阶梯主体 + 左右双翼悬挑副塔 + 外骨骼护肋 + 顶部阶梯王冠与塔针（仅 1 Draw Call！）
-  const tBase = new THREE.BoxGeometry(16.0, 26, 15.0);
-  tBase.translate(0, 13, 0);
-  const tWingL = new THREE.BoxGeometry(4.2, 34, 8.6);
-  tWingL.translate(-9.8, 19, -0.5);
-  const tWingR = new THREE.BoxGeometry(4.2, 34, 8.6);
-  tWingR.translate(9.8, 19, -0.5);
+  // 合并巨塔多级粗野派阶梯主体 + 左右双翼悬挑副塔（向下延伸至深渊，高空俯瞰绝不悬空！）
+  const tBase = new THREE.BoxGeometry(16.0, 116, 15.0);
+  tBase.translate(0, -32, 0);
+  const tWingL = new THREE.BoxGeometry(4.2, 116, 8.6);
+  tWingL.translate(-9.8, -22, -0.5);
+  const tWingR = new THREE.BoxGeometry(4.2, 116, 8.6);
+  tWingR.translate(9.8, -22, -0.5);
   // 中段双侧外骨架（左右夹持中央高亮能量核心柱，营造强剪影压迫感）
   const tMidL = new THREE.BoxGeometry(3.4, 24, 9.6);
   tMidL.translate(-3.9, 36, 0);
@@ -910,18 +936,21 @@ export function createStage1Scene(bakedAssets, initialTier = 'high', options = {
     const bw = 6.5 + rand() * 12;
     const bd = 6.5 + rand() * 12;
     const bh = 28 + rand() * 68;
-    const baseY = -28 + bh * 0.5;
-    buildingTransforms.push({ pos: [bx, baseY, bz], scale: [bw, bh, bd] });
+    const topY = -28 + bh;
+    const bottomY = -132;
+    const fullBh = topY - bottomY;
+    const baseY = bottomY + fullBh * 0.5;
+    buildingTransforms.push({ pos: [bx, baseY, bz], scale: [bw, fullBh, bd] });
 
     if (bh > 58) {
       redBeaconTransforms.push({
-        pos: [bx, -28 + bh + 1.0, bz],
+        pos: [bx, topY + 1.0, bz],
         scale: [0.42, 0.42, 0.42],
       });
     }
   }
 
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 2), matSkyscraper, buildingTransforms, { castShadow: false, receiveShadow: false }));
+  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 3.8), matSkyscraper, buildingTransforms, { castShadow: false, receiveShadow: false }));
   scene.add(
     createInstanced(
       new THREE.SphereGeometry(1, 8, 6),

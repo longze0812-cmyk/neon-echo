@@ -1310,14 +1310,20 @@ export function createAudioEngine() {
   }
 
   const onFirstGesture = () => {
-    unlock();
-    if (ctx && ctx.state === 'running') {
-      window.removeEventListener('pointerdown', onFirstGesture);
-      window.removeEventListener('keydown', onFirstGesture);
-    }
+    unlock().then((running) => {
+      if (running) {
+        window.removeEventListener('pointerdown', onFirstGesture);
+        window.removeEventListener('keydown', onFirstGesture);
+      }
+    });
   };
   window.addEventListener('pointerdown', onFirstGesture, { passive: true });
   window.addEventListener('keydown', onFirstGesture, { passive: true });
+
+  // 高频音效并发节流时间戳，避免全自动扫射/多敌齐射瞬间堆积数百节点导致音频线程抖动
+  let lastShellDropAt = -1;
+  let lastEnemyFireAt = -1;
+  let lastHitAt = -1;
 
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
@@ -1346,8 +1352,10 @@ export function createAudioEngine() {
     if (!ensureContext()) return false;
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
+      // 挂起态跳过排程，杜绝用户首次点击恢复上下文时堆积音效瞬间炸响
+      return false;
     }
-    return Boolean(synth);
+    return ctx.state === 'running' && Boolean(synth);
   }
 
   function playGunshot(comboIndex = 0, autoShellDrop = false) {
@@ -1364,19 +1372,27 @@ export function createAudioEngine() {
   function playShellDrop(delayMs = 0, intensity = 1.0) {
     if (!canTrigger()) return false;
     const now = ctx.currentTime + Math.max(0, delayMs) / 1000;
+    if (now - lastShellDropAt < 0.055) return false;
+    lastShellDropAt = now;
     synth.scheduleShellDrop(now, intensity, true);
     return true;
   }
 
   function playHitArmor() {
     if (!canTrigger()) return false;
-    synth.scheduleHitArmor(ctx.currentTime);
+    const now = ctx.currentTime;
+    if (now - lastHitAt < 0.032) return false;
+    lastHitAt = now;
+    synth.scheduleHitArmor(now);
     return true;
   }
 
   function playHitWeakpoint() {
     if (!canTrigger()) return false;
-    synth.scheduleHitWeakpoint(ctx.currentTime);
+    const now = ctx.currentTime;
+    if (now - lastHitAt < 0.032) return false;
+    lastHitAt = now;
+    synth.scheduleHitWeakpoint(now);
     return true;
   }
 
@@ -1418,7 +1434,10 @@ export function createAudioEngine() {
 
   function playEnemyFire(isTurret = false) {
     if (!canTrigger()) return false;
-    synth.scheduleEnemyFire(ctx.currentTime, isTurret);
+    const now = ctx.currentTime;
+    if (now - lastEnemyFireAt < 0.055) return false;
+    lastEnemyFireAt = now;
+    synth.scheduleEnemyFire(now, isTurret);
     return true;
   }
 

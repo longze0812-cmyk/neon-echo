@@ -29,10 +29,13 @@ function intersectRayCylinder(origin, dir, cx, cz, yMin, yMax, radius) {
   return null;
 }
 
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+const tmpSphereOC = new THREE.Vector3();
+
 function intersectRaySphere(origin, dir, center, radius) {
-  const oc = new THREE.Vector3().subVectors(origin, center);
-  const b = oc.dot(dir);
-  const c = oc.dot(oc) - radius * radius;
+  tmpSphereOC.subVectors(origin, center);
+  const b = tmpSphereOC.dot(dir);
+  const c = tmpSphereOC.dot(tmpSphereOC) - radius * radius;
   const disc = b * b - c;
   if (disc < 0) return null;
   const t = -b - Math.sqrt(disc);
@@ -130,10 +133,11 @@ export function createAISystem({
       destroyed: false,
       state: 'patrol', // 'patrol' | 'charging' | 'firing' | 'cooldown'
       stateTimer: 0,
-      chargeDuration: 0.90,
+      chargeDuration: 0.95,
       burstLeft: 0,
       burstTimer: 0,
       losLostTimer: 0,
+      alertTimer: 0,
       strafeDir: idx % 2 === 0 ? 1 : -1,
       yaw: 0,
       smokeTimer: 0,
@@ -165,9 +169,10 @@ export function createAISystem({
       destroyed: false,
       state: 'idle', // 'idle' | 'charging' | 'firing' | 'cooldown'
       stateTimer: 0,
-      chargeDuration: 0.90,
+      chargeDuration: 0.95,
       burstLeft: 0,
       burstTimer: 0,
+      alertTimer: 0,
       barrelToggle: false,
       currentYaw: 0,
       currentPitch: -0.04,
@@ -245,11 +250,12 @@ export function createAISystem({
     drone.asset.group.visible = false;
 
     const blastCenter = drone.asset.group.position.clone();
+    const floorSample = level.collision.sampleFloor(blastCenter.x, blastCenter.z, blastCenter.y, 0.35);
     combatJuice.spawnExplosion(blastCenter, {
       isJammer: false,
       scale: 0.95,
       silent: Boolean(opts.silent),
-      floorY: 0.03,
+      floorY: floorSample.y + 0.03,
     });
 
     callbacks.onEnemyDestroyed?.(drone, getDestroyedEnemyCount(), getTotalEnemyCount());
@@ -295,15 +301,9 @@ export function createAISystem({
       return { damaged: true, killed: true, remainingHp: 0 };
     }
 
-    // 无人机或哨戒炮挨打后立即反击警戒
-    if (entity.type === 'drone' && entity.state === 'patrol') {
-      entity.state = 'charging';
-      entity.stateTimer = 0.25;
-      playWarningAudioThrottled(0.8);
-    } else if (entity.type === 'turret' && entity.state === 'idle') {
-      entity.state = 'charging';
-      entity.stateTimer = 0.2;
-      playWarningAudioThrottled(0.8);
+    // 无人机或哨戒炮挨打后延长警戒半径（6.5s 内可在更远距离反击，仍受视线与同屏集火上限约束）
+    if (entity.type === 'drone' || entity.type === 'turret') {
+      entity.alertTimer = 6.5;
     }
 
     return { damaged: true, killed: false, remainingHp: entity.hp };
@@ -358,11 +358,11 @@ export function createAISystem({
       }
     }
 
-    // 3. 自动哨戒炮（光电红眼头弱点 + 炮塔/底座）
+    // 3. 自动哨戒炮（光电红眼头弱点精准对齐镜头局部坐标 + 炮塔/底座）
     for (const t of turrets) {
       if (t.destroyed) continue;
-      t.asset.pitchGroup.getWorldPosition(tmpTurretHead);
-      tmpTurretHead.y += 0.22;
+      tmpTurretHead.set(0.012, 0.218, 0.210);
+      t.asset.pitchGroup.localToWorld(tmpTurretHead);
       const opticHit = intersectRaySphere(origin, dir, tmpTurretHead, 0.28);
       if (opticHit) {
         consider(opticHit, t, 'weakpoint');
@@ -450,15 +450,26 @@ export function createAISystem({
             colorHex: 0x526478,
           });
           if (Math.random() < 0.55) {
-            combatJuice.spawnImpactSparks(tmpPosA, new THREE.Vector3(0, 1, 0), 'weakpoint', 7);
+            combatJuice.spawnImpactSparks(tmpPosA, UP_VEC, 'weakpoint', 7);
           }
         }
       }
     }
 
+    // 统计当前同屏正在充能/开火的敌人数（严格限流 ≤ 2，杜绝开局或进区被 4 敌瞬间集火融化）
+    const MAX_ACTIVE_ATTACKERS = 2;
+    let activeAttackers = 0;
+    for (const d of drones) {
+      if (!d.destroyed && (d.state === 'charging' || d.state === 'firing')) activeAttackers += 1;
+    }
+    for (const t of turrets) {
+      if (!t.destroyed && (t.state === 'charging' || t.state === 'firing')) activeAttackers += 1;
+    }
+
     // 2. 更新 4 架巡逻无人机 AI
     for (const d of drones) {
       if (d.destroyed) continue;
+      if (d.alertTimer > 0) d.alertTimer = Math.max(0, d.alertTimer - dt);
       d.asset.update(dt, elapsed);
 
       const dPos = d.asset.group.position;
@@ -496,11 +507,12 @@ export function createAISystem({
         continue;
       }
 
-      // 玩家距离与无遮挡视线检查
+      // 玩家距离与无遮挡视线检查（默认 22.5m 分区触发，受击警戒时扩至 30.5m，杜绝全图跨区乱拉仇恨）
       tmpToTarget.subVectors(playerEyePos, dPos);
       const distToPlayer = tmpToTarget.length();
+      const maxSight = d.alertTimer > 0 ? 30.5 : 22.5;
       const canSeePlayer =
-        distToPlayer < 35.0 && level.collision.hasLineOfSight(dPos, playerEyePos, entityColliderTags);
+        distToPlayer < maxSight && level.collision.hasLineOfSight(dPos, playerEyePos, entityColliderTags);
 
       if (d.state === 'patrol') {
         const wp = d.waypoints[d.waypointIdx];
@@ -518,10 +530,11 @@ export function createAISystem({
         d.asset.setWarningCharge(0);
         d.asset.clearLockOverride();
 
-        if (canSeePlayer && distToPlayer < 32.0) {
+        if (canSeePlayer && activeAttackers < MAX_ACTIVE_ATTACKERS) {
           d.state = 'charging';
           d.stateTimer = 0;
           d.losLostTimer = 0;
+          activeAttackers += 1;
           playWarningAudioThrottled(d.chargeDuration);
         }
       } else if (d.state === 'charging') {
@@ -540,6 +553,7 @@ export function createAISystem({
           d.losLostTimer += dt;
           if (d.losLostTimer > 0.40) {
             d.state = 'patrol';
+            activeAttackers = Math.max(0, activeAttackers - 1);
             d.asset.setWarningCharge(0);
             d.asset.clearLockOverride();
             continue;
@@ -578,25 +592,26 @@ export function createAISystem({
           // 轻微人性化散射，配合玩家侧身走位可潇洒躲避
           tmpDir.y -= 0.14;
           tmpDir.normalize();
-          tmpDir.x += (Math.random() - 0.5) * 0.032;
-          tmpDir.y += (Math.random() - 0.5) * 0.022;
-          tmpDir.z += (Math.random() - 0.5) * 0.032;
+          tmpDir.x += (Math.random() - 0.5) * 0.036;
+          tmpDir.y += (Math.random() - 0.5) * 0.024;
+          tmpDir.z += (Math.random() - 0.5) * 0.036;
           tmpDir.normalize();
 
           combatJuice.spawnEnemyBolt(tmpMuzzle, tmpDir, {
-            speed: 28.5,
-            damage: 11,
+            speed: 28.0,
+            damage: 9,
             colorHex: 0xff2042,
             sourcePos: dPos,
           });
           audio?.playEnemyFire?.(false);
           d.burstLeft -= 1;
-          d.burstTimer = 0.17;
+          d.burstTimer = 0.18;
         }
 
         if (d.burstLeft <= 0) {
           d.state = 'cooldown';
-          d.stateTimer = 1.65 + Math.random() * 0.55;
+          activeAttackers = Math.max(0, activeAttackers - 1);
+          d.stateTimer = 1.85 + Math.random() * 0.55;
           d.strafeDir *= -1;
           d.asset.setWarningCharge(0);
           d.asset.clearLockOverride();
@@ -608,10 +623,14 @@ export function createAISystem({
         dPos.x = Math.max(-25, Math.min(25, dPos.x + sideX * 2.6 * dt));
         dPos.z = Math.max(-27, Math.min(23, dPos.z + sideZ * 2.6 * dt));
         if (d.stateTimer <= 0) {
-          d.state = canSeePlayer ? 'charging' : 'patrol';
-          d.stateTimer = 0;
-          if (d.state === 'charging') {
+          if (canSeePlayer && activeAttackers < MAX_ACTIVE_ATTACKERS) {
+            d.state = 'charging';
+            d.stateTimer = 0;
+            activeAttackers += 1;
             playWarningAudioThrottled(d.chargeDuration);
+          } else {
+            d.state = 'patrol';
+            d.stateTimer = 0;
           }
         }
       }
@@ -634,6 +653,7 @@ export function createAISystem({
         }
         continue;
       }
+      if (t.alertTimer > 0) t.alertTimer = Math.max(0, t.alertTimer - dt);
 
       if (t.hp < t.maxHp * 0.5) {
         t.smokeTimer -= dt;
@@ -658,8 +678,9 @@ export function createAISystem({
       t.asset.pitchGroup.getWorldPosition(tmpTurretHead);
       tmpToTarget.subVectors(playerEyePos, tmpTurretHead);
       const dist = tmpToTarget.length();
+      const turretSight = t.alertTimer > 0 ? 29.5 : 21.5;
       const canSee =
-        dist < 31.0 && level.collision.hasLineOfSight(tmpTurretHead, playerEyePos, t.ignoreSet);
+        dist < turretSight && level.collision.hasLineOfSight(tmpTurretHead, playerEyePos, t.ignoreSet);
 
       if (canSee) {
         // 转换目标方位角到炮塔局部坐标系（瞄准玩家胸腹，避免激光射向镜头正上方）
@@ -675,16 +696,18 @@ export function createAISystem({
 
       if (t.state === 'idle') {
         t.asset.setWarningCharge(0, 4.2);
-        if (canSee) {
+        if (canSee && activeAttackers < MAX_ACTIVE_ATTACKERS) {
           t.state = 'charging';
           t.stateTimer = 0;
+          activeAttackers += 1;
           playWarningAudioThrottled(t.chargeDuration);
-        } else {
+        } else if (!canSee) {
           t.asset.clearAimOverride();
         }
       } else if (t.state === 'charging') {
         if (!canSee) {
           t.state = 'idle';
+          activeAttackers = Math.max(0, activeAttackers - 1);
           t.asset.setWarningCharge(0, 4.2);
           continue;
         }
@@ -699,7 +722,8 @@ export function createAISystem({
       } else if (t.state === 'firing') {
         if (!canSee) {
           t.state = 'cooldown';
-          t.stateTimer = 1.4;
+          activeAttackers = Math.max(0, activeAttackers - 1);
+          t.stateTimer = 1.5;
           t.asset.setWarningCharge(0, 4.2);
           continue;
         }
@@ -714,35 +738,40 @@ export function createAISystem({
           tmpDir.subVectors(playerEyePos, tmpMuzzle);
           tmpDir.y -= 0.12;
           tmpDir.normalize();
-          tmpDir.x += (Math.random() - 0.5) * 0.028;
-          tmpDir.y += (Math.random() - 0.5) * 0.020;
-          tmpDir.z += (Math.random() - 0.5) * 0.028;
+          tmpDir.x += (Math.random() - 0.5) * 0.032;
+          tmpDir.y += (Math.random() - 0.5) * 0.022;
+          tmpDir.z += (Math.random() - 0.5) * 0.032;
           tmpDir.normalize();
 
           combatJuice.spawnEnemyBolt(tmpMuzzle, tmpDir, {
-            speed: 33.0,
-            damage: 9,
+            speed: 32.0,
+            damage: 7,
             colorHex: 0xff3b18,
             sourcePos: t.spawnPos,
           });
           audio?.playEnemyFire?.(true);
           t.burstLeft -= 1;
-          t.burstTimer = 0.135;
+          t.burstTimer = 0.145;
         }
 
         if (t.burstLeft <= 0) {
           t.state = 'cooldown';
-          t.stateTimer = 1.95;
+          activeAttackers = Math.max(0, activeAttackers - 1);
+          t.stateTimer = 2.1;
           t.asset.setWarningCharge(0, 4.2);
         }
       } else if (t.state === 'cooldown') {
         t.stateTimer -= dt;
         t.asset.setWarningCharge(0, 4.2);
         if (t.stateTimer <= 0) {
-          t.state = canSee ? 'charging' : 'idle';
-          t.stateTimer = 0;
-          if (t.state === 'charging') {
+          if (canSee && activeAttackers < MAX_ACTIVE_ATTACKERS) {
+            t.state = 'charging';
+            t.stateTimer = 0;
+            activeAttackers += 1;
             playWarningAudioThrottled(t.chargeDuration);
+          } else {
+            t.state = 'idle';
+            t.stateTimer = 0;
           }
         }
       }
@@ -771,6 +800,7 @@ export function createAISystem({
       d.destroyed = false;
       d.state = 'patrol';
       d.stateTimer = 0;
+      d.alertTimer = 0;
       d.waypointIdx = 0;
       d.smokeTimer = 0;
       d.asset.group.visible = true;
@@ -785,6 +815,7 @@ export function createAISystem({
       t.destroyed = false;
       t.state = 'idle';
       t.stateTimer = 0;
+      t.alertTimer = 0;
       t.currentYaw = 0;
       t.currentPitch = -0.04;
       t.smokeTimer = 0;
@@ -816,6 +847,25 @@ export function createAISystem({
     };
   }
 
+  function standDownAll() {
+    for (const d of drones) {
+      if (d.destroyed) continue;
+      d.state = 'patrol';
+      d.stateTimer = 0;
+      d.burstLeft = 0;
+      d.asset.setWarningCharge(0);
+      d.asset.clearLockOverride();
+    }
+    for (const t of turrets) {
+      if (t.destroyed) continue;
+      t.state = 'idle';
+      t.stateTimer = 0;
+      t.burstLeft = 0;
+      t.asset.setWarningCharge(0, 4.2);
+      t.asset.clearAimOverride();
+    }
+  }
+
   return {
     root: aiRoot,
     jammers,
@@ -826,6 +876,7 @@ export function createAISystem({
     destroyJammer,
     destroyDrone,
     destroyTurret,
+    standDownAll,
     update,
     resetAll,
     getHudStatus,

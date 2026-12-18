@@ -27,16 +27,11 @@ export function applyWetSurfaceShader(material, options = {}) {
     splashHeight = 0.45,
     frostedGlass = false,
     useVertexPbrProps = false,
+    instUvDensity = 0.0,
   } = options;
 
-  const key = [
-    'wet_v3',
-    puddleStrength > 0.001 ? 'P' : 'p',
-    neonReflectStrength > 0.001 ? 'R' : 'r',
-    rainStreakStrength > 0.001 ? 'S' : 's',
-    frostedGlass ? 'G' : 'g',
-    useVertexPbrProps ? 'V' : 'v',
-  ].join('_');
+  // 仅按真正影响 GLSL 源码分支的编译期选项生成 cache key，减少冗余着色器编译
+  const key = useVertexPbrProps ? 'wet_v4_V' : 'wet_v4_v';
 
   material.customProgramCacheKey = () => key;
 
@@ -54,6 +49,7 @@ export function applyWetSurfaceShader(material, options = {}) {
     shader.uniforms.uNeonReflectStrength = { value: neonReflectStrength };
     shader.uniforms.uSplashHeight = { value: splashHeight };
     shader.uniforms.uFrostedGlass = { value: frostedGlass ? 1.0 : 0.0 };
+    shader.uniforms.uInstUvDensity = { value: instUvDensity };
 
     const vertPropsDecl = useVertexPbrProps
       ? `attribute vec4 aMatProps;\nvarying vec4 vMatProps;\n`
@@ -64,9 +60,38 @@ export function applyWetSurfaceShader(material, options = {}) {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uInstUvDensity;
         varying vec3 vWetWorldPos;
         varying vec3 vWetWorldNormal;
         ${vertPropsDecl}`
+      )
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        #ifdef USE_INSTANCING
+          if ( uInstUvDensity > 0.001 ) {
+            vec3 wetInstS = vec3(
+              length( instanceMatrix[0].xyz ),
+              length( instanceMatrix[1].xyz ),
+              length( instanceMatrix[2].xyz )
+            );
+            vec3 wetAbsN = abs( normal );
+            float wetSideW = ( wetAbsN.x * wetAbsN.x ) / max( 0.0001, wetAbsN.x * wetAbsN.x + wetAbsN.z * wetAbsN.z );
+            vec2 wetFaceScale = wetAbsN.y > 0.5
+              ? wetInstS.xz
+              : vec2( mix( wetInstS.x, wetInstS.z, wetSideW ), wetInstS.y );
+            vec2 wetUvScale = max( vec2( 0.25 ), wetFaceScale * uInstUvDensity );
+            #ifdef USE_MAP
+              vMapUv *= wetUvScale;
+            #endif
+            #ifdef USE_NORMALMAP
+              vNormalMapUv *= wetUvScale;
+            #endif
+            #ifdef USE_ROUGHNESSMAP
+              vRoughnessMapUv *= wetUvScale;
+            #endif
+          }
+        #endif`
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -241,6 +266,11 @@ export function applyWetSurfaceShader(material, options = {}) {
         // 4. 右侧空调工业区暖琥珀灯带 (+8.4, 3.4, -6.8)
         refl += evalRectNeonReflection(wp, R, vec3(8.4, 3.4, -6.8), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec2(2.4, 0.30), vec3(1.10, 0.48, 0.12), rough);
 
+        // 4B. 阶段 4 扩建战区 3 块巨型灯牌水面倒影（东区机电琥珀 / 西侧赛博回廊洋红 / 西南高压中枢青色）
+        refl += evalRectNeonReflection(wp, R, vec3(24.2, 6.05, -6.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec2(3.2, 1.12), vec3(1.25, 0.56, 0.10), rough);
+        refl += evalRectNeonReflection(wp, R, vec3(-24.05, 3.85, -3.5), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec2(3.1, 1.10), vec3(1.32, 0.14, 0.56), rough);
+        refl += evalRectNeonReflection(wp, R, vec3(-23.4, 3.15, 9.2), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec2(2.3, 0.82), vec3(0.06, 0.96, 1.25), rough);
+
         // 5. 远处全息巨塔垂直倒影 (0.5, 24.0, -94.0)
         vec3 toTower = normalize(vec3(0.5, 24.0, -94.0) - wp);
         float azim = abs(R.x - toTower.x * (R.z / (toTower.z - 0.0001)));
@@ -324,9 +354,7 @@ export function applyWetSurfaceShader(material, options = {}) {
           float pDetail = wetNoise( vWetWorldPos.xz * ( uPuddleScale * 3.1 ) );
           float pField = pNoise * 0.78 + pDetail * 0.22;
           float heroZone = exp( -dot( vWetWorldPos.xz - vec2( -0.8, -1.8 ), vWetWorldPos.xz - vec2( -0.8, -1.8 ) ) * 0.032 );
-          // 在 TestBench 材质测试台正后方微压积水，避免背景强反光干扰 MAT-03 检视
-          float benchCalm = exp( -dot( vWetWorldPos.xz - vec2( 0.0, 4.2 ), vWetWorldPos.xz - vec2( 0.0, 4.2 ) ) * 0.18 );
-          float threshold = 1.0 - clamp( uPuddleLevel * uPuddleStrength + heroZone * 0.20 - benchCalm * 0.30, 0.0, 0.90 );
+          float threshold = 1.0 - clamp( uPuddleLevel * uPuddleStrength + heroZone * 0.20, 0.0, 0.90 );
           wetPuddleMask = smoothstep( threshold - 0.08, threshold + 0.09, pField ) * wetUpMask;
         }
 
@@ -353,14 +381,14 @@ export function applyWetSurfaceShader(material, options = {}) {
         ${fragRoughApply}
         float wetRoughDrop = mix( roughnessFactor, roughnessFactor * 0.56, clamp( uWetness * 0.75 + splashWet * 0.5, 0.0, 1.0 ) );
         wetRoughDrop = mix( wetRoughDrop, 0.16, wetStreaks * 0.70 );
-        // 远景略微抬高最小粗糙度以彻底抑制高光像素闪烁噪点
-        float minPuddleRough = mix( 0.048, 0.11, smoothstep( 6.0, 26.0, wetCamDist ) );
+        // 抬高最小粗糙度 + Specular AA 抑制单像素 HDR 尖峰，根治 Bloom 方形马赛克火点
+        float minPuddleRough = mix( 0.115, 0.185, smoothstep( 5.0, 26.0, wetCamDist ) );
         roughnessFactor = mix( wetRoughDrop, minPuddleRough, wetPuddleMask );
         if ( uFrostedGlass > 0.5 ) {
           float glassBead = computeRainStreaks( vWetWorldPos * 1.45, wetWorldN, uTime * 0.85 );
-          roughnessFactor = mix( roughnessFactor, 0.055, glassBead * 0.85 );
+          roughnessFactor = mix( roughnessFactor, 0.085, glassBead * 0.85 );
         }
-        roughnessFactor = clamp( roughnessFactor, 0.045, 0.96 );
+        roughnessFactor = clamp( roughnessFactor, 0.085, 0.96 );
         `
       )
       .replace(
@@ -399,6 +427,24 @@ export function applyWetSurfaceShader(material, options = {}) {
           outgoingLight += vec3( 0.16, 0.62, 0.84 ) * glassFresnel * 0.58;
         }
         ${fragHitFlashApply}
+        // 非自发光湿滑表面软钳位单像素高光尖峰，彻底杜绝 UnrealBloomPass 方形火点伪影
+        ${
+          useVertexPbrProps
+            ? `if ( vMatProps.z < 0.5 ) {
+          float wetPeak = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
+          if ( wetPeak > 1.35 ) {
+            float softPeak = 1.35 + ( wetPeak - 1.35 ) / ( 1.0 + ( wetPeak - 1.35 ) * 0.72 );
+            outgoingLight *= softPeak / wetPeak;
+          }
+        }`
+            : `{
+          float wetPeak = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
+          if ( wetPeak > 1.35 ) {
+            float softPeak = 1.35 + ( wetPeak - 1.35 ) / ( 1.0 + ( wetPeak - 1.35 ) * 0.72 );
+            outgoingLight *= softPeak / wetPeak;
+          }
+        }`
+        }
         #include <opaque_fragment>
         `
       );
@@ -467,6 +513,8 @@ export function createCyberSkyMaterial() {
 
         vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.26, h));
         col = mix(col, zenith, smoothstep(0.22, 0.82, h));
+        // 地平线以下渐变沉入深午夜都市深渊，高空俯瞰视野零穿帮且省 1 Draw Call
+        col = mix(col, vec3(0.0012, 0.0028, 0.0068), smoothstep(0.0, -0.28, d.y));
 
         vec2 cloudUv = d.xz / (h + 0.22) * 1.15 + vec2(uTime * 0.012, -uTime * 0.008);
         float clouds = fbm(cloudUv);

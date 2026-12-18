@@ -227,7 +227,20 @@ export function createExpandedLevel(stage1) {
     });
   }
 
-  function addWalkableRamp({ minX, maxX, minZ, maxZ, axis, startCoord, endCoord, startY, endY, isMetal = true }) {
+  function addWalkableRamp({
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    axis,
+    startCoord,
+    endCoord,
+    startY,
+    endY,
+    railThickness = 0.14,
+    railHeight = 0.96,
+    isMetal = true,
+  }) {
     walkableSurfaces.push({
       type: 'ramp',
       minX,
@@ -239,6 +252,8 @@ export function createExpandedLevel(stage1) {
       endCoord,
       startY,
       endY,
+      railThickness,
+      railHeight,
       isMetal,
     });
   }
@@ -253,7 +268,7 @@ export function createExpandedLevel(stage1) {
   addSolidBox(7.8, 0.82, -1.6, 0.95, 1.65, 1.1, 'elec-east-core');
   addSolidBox(2.2, 0.45, -13.8, 11.6, 0.9, 0.75, 'duct-north-core'); // 北停机坪排风矮管
   addSolidBox(4.2, 0.56, -12.6, 1.4, 1.12, 0.95, 'elec-north-core');
-  addSolidBox(0.0, 0.85, 21.8, 8.8, 1.7, 2.3, 'testbench-south'); // 移至南侧的 TestBench
+  // 注：扩建战区下南侧 TestBench 默认隐藏，不再注册静态空气墙碰撞盒
 
   // 合并实例数组（极低 Draw Calls）
   const concreteBoxes = [];
@@ -266,6 +281,156 @@ export function createExpandedLevel(stage1) {
   const amberBeacons = [];
   const magentaBeacons = [];
   const steamSites = [];
+
+  /**
+   * 统一构建重型工业斜坡（精确对齐顶面与碰撞、底面阶梯实心基座 + 两侧工业护栏，彻底杜绝穿模与悬空）
+   */
+  function buildIndustrialRamp({
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    axis,
+    startCoord,
+    endCoord,
+    startY,
+    endY,
+    beaconBucket,
+    railHeight = 0.96,
+  }) {
+    const run = Math.abs(endCoord - startCoord);
+    const rise = endY - startY;
+    const len = Math.hypot(run, rise);
+    const pitch = Math.atan2(rise, run);
+    const thickness = 0.18;
+    const halfT = thickness * 0.5;
+    const dirSign = endCoord > startCoord ? 1 : -1;
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const cyTopMid = (startY + endY) * 0.5;
+    const width = axis === 'z' ? maxX - minX : maxZ - minZ;
+
+    if (axis === 'z') {
+      const rotX = -dirSign * pitch;
+      const slabCz = cz + dirSign * halfT * Math.sin(pitch);
+      const slabCy = cyTopMid - halfT * Math.cos(pitch);
+      brushedSteelBoxes.push({
+        pos: [cx, slabCy, slabCz],
+        rot: [rotX, 0, 0],
+        scale: [width, thickness, len],
+      });
+      for (const sx of [minX + 0.06, maxX - 0.06]) {
+        darkTrimBoxes.push(
+          {
+            pos: [sx, cyTopMid + 0.62, cz],
+            rot: [rotX, 0, 0],
+            scale: [0.08, 0.085, len],
+          },
+          {
+            pos: [sx, slabCy + 0.01, slabCz],
+            rot: [rotX, 0, 0],
+            scale: [0.10, 0.22, len],
+          }
+        );
+        beaconBucket.push({
+          pos: [sx, cyTopMid + 0.06, cz],
+          rot: [rotX, 0, 0],
+          scale: [0.05, 0.055, len * 0.96],
+        });
+        for (let p = 0; p <= 4; p += 1) {
+          const frac = p / 4;
+          const pz = startCoord + (endCoord - startCoord) * frac;
+          const py = startY + rise * frac;
+          darkTrimBoxes.push({
+            pos: [sx, py + 0.31, pz],
+            scale: [0.075, 0.62, 0.075],
+          });
+        }
+      }
+    } else {
+      const rotZ = dirSign * pitch;
+      const slabCx = cx + dirSign * halfT * Math.sin(pitch);
+      const slabCy = cyTopMid - halfT * Math.cos(pitch);
+      brushedSteelBoxes.push({
+        pos: [slabCx, slabCy, cz],
+        rot: [0, 0, rotZ],
+        scale: [len, thickness, width],
+      });
+      for (const sz of [minZ + 0.06, maxZ - 0.06]) {
+        darkTrimBoxes.push(
+          {
+            pos: [cx, cyTopMid + 0.62, sz],
+            rot: [0, 0, rotZ],
+            scale: [len, 0.085, 0.08],
+          },
+          {
+            pos: [slabCx, slabCy + 0.01, sz],
+            rot: [0, 0, rotZ],
+            scale: [len, 0.22, 0.10],
+          }
+        );
+        beaconBucket.push({
+          pos: [cx, cyTopMid + 0.06, sz],
+          rot: [0, 0, rotZ],
+          scale: [len * 0.96, 0.055, 0.05],
+        });
+        for (let p = 0; p <= 3; p += 1) {
+          const frac = p / 3;
+          const px = startCoord + (endCoord - startCoord) * frac;
+          const py = startY + rise * frac;
+          darkTrimBoxes.push({
+            pos: [px, py + 0.31, sz],
+            scale: [0.075, 0.62, 0.075],
+          });
+        }
+      }
+    }
+
+    // 斜坡下方阶梯式实心机电基座（视觉彻底消除悬空薄板，且射线检测严格阻挡子弹与敌方视线）
+    const steps = 7;
+    const segLen = run / steps;
+    const undersideDrop = thickness / Math.cos(pitch);
+    for (let k = 1; k < steps; k += 1) {
+      const fLow = k / steps;
+      const fHigh = (k + 1) / steps;
+      const uLow = startCoord + (endCoord - startCoord) * fLow;
+      const uHigh = startCoord + (endCoord - startCoord) * fHigh;
+      const uMid = (uLow + uHigh) * 0.5;
+      const yTopAtLow = startY + rise * fLow;
+      const visualH = Math.max(0.08, yTopAtLow - undersideDrop + 0.06);
+      const solidH = Math.max(0.06, yTopAtLow - undersideDrop - 0.02);
+      if (visualH > 0.10) {
+        if (axis === 'z') {
+          corrugatedBoxes.push({
+            pos: [cx, visualH * 0.5, uMid],
+            scale: [width - 0.14, visualH, segLen + 0.02],
+          });
+          addSolidBox(cx, solidH * 0.5, uMid, width - 0.04, solidH, segLen, 'ramp-under');
+        } else {
+          corrugatedBoxes.push({
+            pos: [uMid, visualH * 0.5, cz],
+            scale: [segLen + 0.02, visualH, width - 0.14],
+          });
+          addSolidBox(uMid, solidH * 0.5, cz, segLen, solidH, width - 0.04, 'ramp-under');
+        }
+      }
+    }
+
+    addWalkableRamp({
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      axis,
+      startCoord,
+      endCoord,
+      startY,
+      endY,
+      railThickness: 0.14,
+      railHeight,
+      isMetal: true,
+    });
+  }
 
   // =========================================================================
   // 2. 56m × 56m 天台四周重型混凝土女儿墙 + 工业安全护栏
@@ -314,10 +479,10 @@ export function createExpandedLevel(stage1) {
       darkTrimBoxes.push({ pos: [px, (eastDeckY - 0.28) * 0.5, pz], scale: [0.34, eastDeckY - 0.28, 0.34] });
     }
   }
-  // 高台下方机电配电基座箱体（既丰富立面又作可靠实体阻挡，避免玩家钻到台底卡视角）
-  corrugatedBoxes.push({ pos: [20.6, 1.18, -6.0], scale: [9.2, 2.36, 14.8] });
-  addSolidBox(20.6, 1.18, -6.0, 9.5, 2.36, 15.2, 'east-mezzanine-base');
-  addWalkableDeck(15.4, 25.6, -14.1, 2.1, eastDeckY, true);
+  // 高台下方机电配电基座箱体（紧贴台面边缘与立柱，杜绝地面视角穿入立柱或台沿底面）
+  corrugatedBoxes.push({ pos: [20.5, 1.20, -6.0], scale: [9.5, 2.40, 15.2] });
+  addSolidBox(20.5, 1.22, -6.0, 10.0, 2.44, 15.96, 'east-mezzanine-base');
+  addWalkableDeck(15.5, 25.5, -14.0, 2.0, eastDeckY, true);
 
   // 高台边缘发光导引灯条（远距即可清晰识别可走上去的高台结构）
   amberBeacons.push(
@@ -325,8 +490,8 @@ export function createExpandedLevel(stage1) {
     { pos: [20.5, eastDeckY - 0.04, 2.02], scale: [9.6, 0.08, 0.06] }
   );
 
-  // 东高台防护矮栏（在两处斜坡入口留出宽敞缺口！）
-  // 西侧边沿护栏仅覆盖 Z ∈ [-9.6, 1.5]（北段 Z ∈ [-13.5, -10.5] 留给西北斜坡）
+  // 东高台防护矮栏（在两处斜坡入口留出宽敞缺口，并补全精确碰撞防止直接穿栏杆掉落）
+  // 西侧边沿护栏仅覆盖 Z ∈ [-9.6, 1.6]（北段 Z ∈ [-14.0, -11.1] 留给西北斜坡）
   for (let z = -9.4; z <= 1.6; z += 2.2) {
     darkTrimBoxes.push({ pos: [15.65, eastDeckY + 0.52, z], scale: [0.07, 1.04, 0.07] });
   }
@@ -334,35 +499,15 @@ export function createExpandedLevel(stage1) {
     { pos: [15.65, eastDeckY + 0.98, -3.9], scale: [0.05, 0.05, 11.2] },
     { pos: [15.65, eastDeckY + 0.54, -3.9], scale: [0.04, 0.04, 11.2] }
   );
+  addSolidBox(15.65, eastDeckY + 0.50, -3.95, 0.16, 1.00, 11.3, 'railing');
   // 东高台西沿低矮半掩体，方便玩家在高台居高临下架枪
   concreteBoxes.push({ pos: [15.9, eastDeckY + 0.45, -4.5], scale: [0.42, 0.9, 5.2] });
   addSolidBox(15.9, eastDeckY + 0.45, -4.5, 0.48, 0.95, 5.2, 'east-platform-parapet');
 
   // 斜坡 1（南向主登高斜坡）：X ∈ [16.6, 20.6] (w=4.0), Z ∈ [2.0, 9.0] (run=7.0, rise=2.60)
-  const ramp1Run = 7.0;
-  const ramp1Len = Math.hypot(ramp1Run, eastDeckY);
-  const ramp1Pitch = Math.atan2(eastDeckY, ramp1Run); // ~0.355 rad (~20.4°)
-  brushedSteelBoxes.push({
-    pos: [18.6, eastDeckY * 0.5 - 0.09, 5.5],
-    rot: [ramp1Pitch, 0, 0],
-    scale: [4.0, 0.18, ramp1Len],
-  });
-  // 斜坡两侧扶手与青色导引光条
-  for (const sx of [16.65, 20.55]) {
-    darkTrimBoxes.push({
-      pos: [sx, eastDeckY * 0.5 + 0.55, 5.5],
-      rot: [ramp1Pitch, 0, 0],
-      scale: [0.08, 0.10, ramp1Len],
-    });
-    cyanBeacons.push({
-      pos: [sx, eastDeckY * 0.5 + 0.06, 5.5],
-      rot: [ramp1Pitch, 0, 0],
-      scale: [0.05, 0.06, ramp1Len * 0.96],
-    });
-  }
-  addWalkableRamp({
-    minX: 16.5,
-    maxX: 20.7,
+  buildIndustrialRamp({
+    minX: 16.6,
+    maxX: 20.6,
     minZ: 2.0,
     maxZ: 9.0,
     axis: 'z',
@@ -370,36 +515,21 @@ export function createExpandedLevel(stage1) {
     endCoord: 2.0,
     startY: 0.0,
     endY: eastDeckY,
-    isMetal: true,
+    beaconBucket: cyanBeacons,
   });
 
-  // 斜坡 2（西北侧快速连接斜坡）：X ∈ [9.8, 15.5] (run=5.7), Z ∈ [-13.6, -10.4] (w=3.2)
-  const ramp2Run = 5.7;
-  const ramp2Len = Math.hypot(ramp2Run, eastDeckY);
-  const ramp2Roll = Math.atan2(eastDeckY, ramp2Run); // 绕 Z 轴正旋：+X 抬高
-  brushedSteelBoxes.push({
-    pos: [12.65, eastDeckY * 0.5 - 0.09, -12.0],
-    rot: [0, 0, ramp2Roll],
-    scale: [ramp2Len, 0.18, 3.2],
-  });
-  for (const sz of [-13.55, -10.45]) {
-    cyanBeacons.push({
-      pos: [12.65, eastDeckY * 0.5 + 0.06, sz],
-      rot: [0, 0, ramp2Roll],
-      scale: [ramp2Len * 0.95, 0.06, 0.05],
-    });
-  }
-  addWalkableRamp({
-    minX: 9.8,
+  // 斜坡 2（西北侧快速连接斜坡，北移避开东空调架杜绝交叠穿模）：X ∈ [10.3, 15.5] (run=5.2), Z ∈ [-13.9, -11.1] (w=2.8)
+  buildIndustrialRamp({
+    minX: 10.3,
     maxX: 15.5,
-    minZ: -13.7,
-    maxZ: -10.3,
+    minZ: -13.9,
+    maxZ: -11.1,
     axis: 'x',
-    startCoord: 9.8,
+    startCoord: 10.3,
     endCoord: 15.5,
     startY: 0.0,
     endY: eastDeckY,
-    isMetal: true,
+    beaconBucket: cyanBeacons,
   });
 
   // 东高台顶部工业冷却机组、大型风管与战术低掩体
@@ -413,10 +543,12 @@ export function createExpandedLevel(stage1) {
   addSolidBox(18.4, eastDeckY + 0.58, -9.2, 1.65, 1.2, 0.95, 'east-top-cover');
   addSolidBox(23.8, eastDeckY + 0.65, -0.6, 1.75, 1.3, 1.95, 'east-top-elec');
 
-  // 东侧巨型架空排风管道（贯通南北形成天台立体天际剪影）
+  // 东侧巨型架空排风管道（贯通南北并补齐两端与中段承重支撑立柱，零悬空穿帮）
   brushedSteelBoxes.push(
     { pos: [25.6, eastDeckY + 2.8, -6.0], scale: [1.1, 0.95, 15.6] },
-    { pos: [25.6, eastDeckY + 1.4, -13.4], scale: [1.1, 2.8, 1.0] }
+    { pos: [25.6, eastDeckY + 1.4, -13.4], scale: [1.1, 2.8, 1.0] },
+    { pos: [25.6, eastDeckY + 1.4, 1.4], scale: [1.1, 2.8, 1.0] },
+    { pos: [25.6, eastDeckY + 1.4, -6.0], scale: [0.46, 2.8, 0.46] }
   );
 
   // 东区东南空地额外空调外机阵列掩体
@@ -437,9 +569,9 @@ export function createExpandedLevel(stage1) {
   const westDeckY = 2.00;
   // 西北观景钢格栅高台：X ∈ [-25.0, -16.2] (w=8.8), Z ∈ [-24.0, -15.8] (d=8.2)
   brushedSteelBoxes.push({ pos: [-20.6, westDeckY - 0.14, -19.9], scale: [8.8, 0.28, 8.2] });
-  corrugatedBoxes.push({ pos: [-20.6, 0.90, -19.9], scale: [8.2, 1.80, 7.6] });
-  addSolidBox(-20.6, 0.90, -19.9, 8.4, 1.80, 7.8, 'west-platform-base');
-  addWalkableDeck(-25.1, -16.1, -24.1, -15.7, westDeckY, true);
+  corrugatedBoxes.push({ pos: [-20.6, 0.90, -19.9], scale: [8.5, 1.80, 7.9] });
+  addSolidBox(-20.6, 0.92, -19.9, 8.8, 1.84, 8.16, 'west-platform-base');
+  addWalkableDeck(-25.0, -16.2, -24.0, -15.8, westDeckY, true);
 
   magentaBeacons.push(
     { pos: [-16.18, westDeckY - 0.04, -19.9], scale: [0.06, 0.08, 8.0] },
@@ -447,24 +579,9 @@ export function createExpandedLevel(stage1) {
   );
 
   // 西北高台南向斜坡：X ∈ [-22.6, -19.0] (w=3.6), Z ∈ [-15.8, -10.4] (run=5.4, rise=2.0)
-  const wRampRun = 5.4;
-  const wRampLen = Math.hypot(wRampRun, westDeckY);
-  const wRampPitch = Math.atan2(westDeckY, wRampRun);
-  brushedSteelBoxes.push({
-    pos: [-20.8, westDeckY * 0.5 - 0.09, -13.1],
-    rot: [wRampPitch, 0, 0],
-    scale: [3.6, 0.18, wRampLen],
-  });
-  for (const sx of [-22.55, -19.05]) {
-    magentaBeacons.push({
-      pos: [sx, westDeckY * 0.5 + 0.06, -13.1],
-      rot: [wRampPitch, 0, 0],
-      scale: [0.05, 0.06, wRampLen * 0.94],
-    });
-  }
-  addWalkableRamp({
-    minX: -22.7,
-    maxX: -18.9,
+  buildIndustrialRamp({
+    minX: -22.6,
+    maxX: -19.0,
     minZ: -15.8,
     maxZ: -10.4,
     axis: 'z',
@@ -472,7 +589,7 @@ export function createExpandedLevel(stage1) {
     endCoord: -15.8,
     startY: 0.0,
     endY: westDeckY,
-    isMetal: true,
+    beaconBucket: magentaBeacons,
   });
 
   // 西北高台矮掩体
@@ -494,11 +611,11 @@ export function createExpandedLevel(stage1) {
   );
   cyanBeacons.push({ pos: [-18.2, 3.88, -3.5], scale: [10.6, 0.07, 0.08] });
 
-  // 西侧回廊与西南区战术配电箱 + 蒸汽矮掩体阵列
+  // 西侧回廊与西南区战术配电箱 + 高位配电隔断（防止西南外围隔空点爆 JAMMER-03，引导深入霓虹回廊交战）
   const westCovers = [
     { pos: [-15.8, 0.62, -6.2], scale: [1.3, 1.24, 2.4], mat: 'painted', steam: true },
     { pos: [-16.0, 0.56, 0.4], scale: [1.2, 1.12, 2.5], mat: 'concrete', steam: false },
-    { pos: [-21.0, 0.65, 3.8], scale: [2.4, 1.30, 1.25], mat: 'painted', steam: true },
+    { pos: [-20.6, 1.38, 4.2], scale: [2.7, 2.76, 1.35], mat: 'painted', steam: true },
     { pos: [-15.2, 0.62, 8.8], scale: [2.4, 1.24, 1.2], mat: 'painted', steam: false },
     { pos: [-19.4, 0.55, 13.8], scale: [2.8, 1.10, 1.1], mat: 'concrete', steam: false },
   ];
@@ -551,7 +668,7 @@ export function createExpandedLevel(stage1) {
   // 警示防撞柱（引导斜坡入口与空降点边缘）
   const bollardCoords = [
     [16.2, 9.3], [21.0, 9.3],
-    [9.4, -10.1], [9.4, -13.9],
+    [10.45, -10.82], [10.0, -14.15],
     [-23.0, -10.1], [-18.6, -10.1],
     [-4.2, 16.5], [4.2, 16.5],
     [-14.2, -1.8], [-14.2, -5.8],
@@ -560,17 +677,18 @@ export function createExpandedLevel(stage1) {
     hazardCyls.push({ pos: [bx, 0.44, bz], scale: [0.11, 0.88, 0.11] });
   }
 
-  // 空降坪及战区主干道青/琥珀导引灯条（复用 InstancedMesh，0 额外 DC，显著提升高空辨识与动线引导）
+  // 空降坪及战区主干道克制嵌入式地面导引灯条（柔化亮度并避开出生镜头下沿 HUD）
   cyanBeacons.push(
-    { pos: [-3.4, 0.03, 15.8], scale: [0.10, 0.06, 3.8] },
-    { pos: [3.4, 0.03, 15.8], scale: [0.10, 0.06, 3.8] },
-    { pos: [0.0, 0.03, 13.8], scale: [5.4, 0.06, 0.10] },
-    { pos: [0.4, 0.03, -24.2], scale: [18.0, 0.06, 0.09] },
-    { pos: [-14.4, 0.03, 12.2], scale: [0.09, 0.06, 8.8] }
+    { pos: [-3.4, 0.025, 14.8], scale: [0.08, 0.04, 3.4], floor: true },
+    { pos: [3.4, 0.025, 14.8], scale: [0.08, 0.04, 3.4], floor: true },
+    { pos: [0.0, 0.025, 12.2], scale: [4.6, 0.04, 0.08], floor: true },
+    { pos: [0.4, 0.025, -24.2], scale: [18.0, 0.04, 0.08], floor: true },
+    { pos: [-14.4, 0.025, 12.2], scale: [0.08, 0.04, 8.4], floor: true }
   );
   amberBeacons.push(
-    { pos: [14.2, 0.03, 12.4], scale: [0.09, 0.06, 6.2] },
-    { pos: [-20.2, 0.03, 6.6], scale: [6.4, 0.06, 0.09] }
+    { pos: [14.2, 0.025, 12.4], scale: [0.08, 0.04, 6.0], floor: true },
+    { pos: [-23.1, 0.025, 2.0], scale: [0.07, 0.04, 4.8], floor: true },
+    { pos: [-14.7, 0.025, 2.0], scale: [0.07, 0.04, 4.8], floor: true }
   );
 
   // =========================================================================
@@ -601,8 +719,8 @@ export function createExpandedLevel(stage1) {
     },
     {
       zh: '高压中枢',
-      en: 'NORTH OVERLOOK // TOWER',
-      kicker: 'SIGNAL CORRIDOR // SECTOR-N',
+      en: 'WEST SUBSTATION // 04',
+      kicker: 'HIGH VOLTAGE // SECTOR-W',
       primary: '#00e8ff',
       secondary: '#ff8c24',
       pos: [-23.4, 3.15, 9.2],
@@ -671,32 +789,46 @@ export function createExpandedLevel(stage1) {
   levelRoot.add(new THREE.Mesh(mergeParts(districtFaceGeos), districtFaceMat));
 
   // =========================================================================
-  // 7. 东西南北扩建战区均衡布光（照亮边缘回廊与高台，兼顾湿滑地面冷暖反光与 120+ FPS）
+  // 7. 东西北扩建战区精简布光（从 6 盏压至 3 盏，配合 shaders.js 解析灯牌水面倒影大幅降低片元点光循环开销）
   // =========================================================================
-  addPointLight(0xff9428, 38, 30, [19.8, eastDeckY + 4.8, -5.8], { speed: 4.5, amp: 0.04, phase: 0.6 }, 1.65);
-  addPointLight(0x28d6ff, 26, 26, [18.2, 4.2, 8.8], null, 1.72);
-  addPointLight(0xff2886, 38, 30, [-19.8, 4.8, -3.5], { speed: 5.8, amp: 0.06, phase: 1.9 }, 1.65);
-  addPointLight(0x1ee2ff, 30, 28, [-19.5, westDeckY + 4.4, -17.5], null, 1.70);
-  addPointLight(0x38b8ff, 30, 32, [0.4, 5.8, -21.5], null, 1.68);
-  addPointLight(0x34ccff, 26, 28, [-4.0, 5.0, 14.5], null, 1.72);
+  addPointLight(0xff9428, 42, 34, [19.8, eastDeckY + 5.0, -5.8], { speed: 4.5, amp: 0.04, phase: 0.6 }, 1.62);
+  addPointLight(0xff2886, 40, 34, [-19.8, 5.2, -3.5], { speed: 5.8, amp: 0.06, phase: 1.9 }, 1.62);
+  addPointLight(0x30c6ff, 34, 38, [0.4, 6.2, -20.5], null, 1.60);
 
   // =========================================================================
-  // 8. 合批提交所有扩建工业结构（总计仅 10 Draw Calls，精细控制阴影投射压低 Shadow Pass DC！）
+  // 8. 合批提交所有扩建工业结构（使用标准 1×1 UV 配合着色器按实例真实世界尺寸自动缩放，彻底消除拉伸拉花！）
   // =========================================================================
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const unitBoxUV = scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.5, 1.0);
   const unitCyl = new THREE.CylinderGeometry(1, 1.12, 1, 12);
 
+  // 合并全部 3 色发光导引灯条为单一 instanceColor InstancedMesh（3 DC -> 1 DC，地面导引灯条柔化亮度防抢镜）
+  const mergedBeacons = [
+    ...cyanBeacons.map((t) => ({ ...t, hex: 0x00e6ff, intensity: t.floor ? 1.08 : 2.15 })),
+    ...amberBeacons.map((t) => ({ ...t, hex: 0xff861a, intensity: t.floor ? 1.12 : 2.25 })),
+    ...magentaBeacons.map((t) => ({ ...t, hex: 0xff227d, intensity: t.floor ? 1.08 : 2.20 })),
+  ];
+  const mergedBeaconMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: true });
+  const mergedBeaconMesh = createInstanced(unitBox, mergedBeaconMat, mergedBeacons, {
+    castShadow: false,
+    receiveShadow: false,
+  });
+  if (mergedBeaconMesh) {
+    const tmpBCol = new THREE.Color();
+    for (let i = 0; i < mergedBeacons.length; i += 1) {
+      tmpBCol.setHex(mergedBeacons[i].hex).multiplyScalar(mergedBeacons[i].intensity);
+      mergedBeaconMesh.setColorAt(i, tmpBCol);
+    }
+    if (mergedBeaconMesh.instanceColor) mergedBeaconMesh.instanceColor.needsUpdate = true;
+  }
+
   const instancedEntries = [
-    createInstanced(unitBoxUV, matAsphaltSample, concreteBoxes, { castShadow: false, receiveShadow: true }),
+    createInstanced(unitBox, matAsphaltSample, concreteBoxes, { castShadow: false, receiveShadow: true }),
     createInstanced(unitBox, matDarkTrim, darkTrimBoxes, { castShadow: false, receiveShadow: true }),
-    createInstanced(unitBoxUV, matBrushedSteel, brushedSteelBoxes, { castShadow: true, receiveShadow: true }),
-    createInstanced(unitBoxUV, matPaintedMetal, paintedMetalBoxes, { castShadow: false, receiveShadow: true }),
-    createInstanced(unitBoxUV, matCorrugated, corrugatedBoxes, { castShadow: true, receiveShadow: true }),
+    createInstanced(unitBox, matBrushedSteel, brushedSteelBoxes, { castShadow: true, receiveShadow: true }),
+    createInstanced(unitBox, matPaintedMetal, paintedMetalBoxes, { castShadow: false, receiveShadow: true }),
+    createInstanced(unitBox, matCorrugated, corrugatedBoxes, { castShadow: true, receiveShadow: true }),
     createInstanced(unitCyl, matHazardYellow, hazardCyls, { castShadow: false, receiveShadow: true }),
-    createInstanced(unitBox, beaconMatCyan, cyanBeacons, { castShadow: false, receiveShadow: false }),
-    createInstanced(unitBox, beaconMatAmber, amberBeacons, { castShadow: false, receiveShadow: false }),
-    createInstanced(unitBox, beaconMatMagenta, magentaBeacons, { castShadow: false, receiveShadow: false }),
+    mergedBeaconMesh,
   ];
   for (const m of instancedEntries) {
     if (m) levelRoot.add(m);
@@ -869,11 +1001,12 @@ export function createExpandedLevel(stage1) {
   function sampleFloor(x, z, footY, radius = 0.36) {
     let bestY = 0.0;
     let isMetal = false;
-    const stepUpAllowance = 0.62;
+    const stepUpAllowance = 0.56;
+    const surfPad = 0.05;
 
     for (let i = 0; i < walkableSurfaces.length; i += 1) {
       const s = walkableSurfaces[i];
-      if (x + radius < s.minX || x - radius > s.maxX || z + radius < s.minZ || z - radius > s.maxZ) {
+      if (x + surfPad < s.minX || x - surfPad > s.maxX || z + surfPad < s.minZ || z - surfPad > s.maxZ) {
         continue;
       }
       let sy = 0;
@@ -891,10 +1024,11 @@ export function createExpandedLevel(stage1) {
       }
     }
 
-    // 玩家跳上低矮战术掩体顶面时也能稳稳站住不穿下去
+    // 玩家跳上平地或高台上的低矮战术掩体顶面时都能稳稳站住不穿下去（排除斜坡底基座与窄护栏）
     for (let i = 0; i < solidBoxes.length; i += 1) {
       const b = solidBoxes[i];
-      if (b.maxY > 2.0) continue; // 只允许踩踏低矮掩体
+      if (b.tag === 'ramp-under' || b.tag === 'railing') continue;
+      if (b.maxY - b.minY > 1.75) continue; // 按掩体自身高度判定，高台低掩体同样可攀跳
       if (x + radius * 0.65 < b.minX || x - radius * 0.65 > b.maxX || z + radius * 0.65 < b.minZ || z - radius * 0.65 > b.maxZ) {
         continue;
       }
@@ -907,6 +1041,34 @@ export function createExpandedLevel(stage1) {
     return { y: bestY, isMetal };
   }
 
+  function pushCircleOutAABB(pos, minX, maxX, minZ, maxZ, radius) {
+    const closestX = Math.max(minX, Math.min(pos.x, maxX));
+    const closestZ = Math.max(minZ, Math.min(pos.z, maxZ));
+    const dx = pos.x - closestX;
+    const dz = pos.z - closestZ;
+    const distSq = dx * dx + dz * dz;
+
+    if (distSq < radius * radius) {
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = radius - dist;
+        pos.x += (dx / dist) * push;
+        pos.z += (dz / dist) * push;
+      } else {
+        // 极端情况圆心已在盒内：沿最近边推出
+        const penL = Math.abs(pos.x - minX);
+        const penR = Math.abs(maxX - pos.x);
+        const penN = Math.abs(pos.z - minZ);
+        const penS = Math.abs(maxZ - pos.z);
+        const m = Math.min(penL, penR, penN, penS);
+        if (m === penL) pos.x = minX - radius;
+        else if (m === penR) pos.x = maxX + radius;
+        else if (m === penN) pos.z = minZ - radius;
+        else pos.z = maxZ + radius;
+      }
+    }
+  }
+
   function resolvePlayerHorizontal(pos, radius = 0.48, playerHeight = 1.72) {
     // 1. 天台外边界严格限位（绝不掉出天台）
     pos.x = Math.max(ARENA_BOUNDS.minX + radius, Math.min(ARENA_BOUNDS.maxX - radius, pos.x));
@@ -915,35 +1077,61 @@ export function createExpandedLevel(stage1) {
     const bodyMinY = pos.y + 0.46;
     const bodyMaxY = pos.y + playerHeight;
 
-    // 2. 迭代 3 次圆-AABB 推离，斜角墙面移动丝滑不卡死
+    // 2. 迭代 3 次圆-AABB 推离（实体建筑/掩体 + 高台底沿 + 斜坡侧面防穿模 + 斜坡护栏）
     for (let iter = 0; iter < 3; iter += 1) {
       for (let i = 0; i < solidBoxes.length; i += 1) {
         const b = solidBoxes[i];
         if (bodyMaxY <= b.minY || bodyMinY >= b.maxY) continue;
+        pushCircleOutAABB(pos, b.minX, b.maxX, b.minZ, b.maxZ, radius);
+      }
 
-        const closestX = Math.max(b.minX, Math.min(pos.x, b.maxX));
-        const closestZ = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+      for (let i = 0; i < walkableSurfaces.length; i += 1) {
+        const s = walkableSurfaces[i];
+        if (s.type === 'deck') {
+          if (s.y > pos.y + 0.52 && bodyMaxY > s.y - 0.34) {
+            pushCircleOutAABB(pos, s.minX, s.maxX, s.minZ, s.maxZ, radius);
+          }
+          continue;
+        }
+
+        // 斜坡本体防侧穿/底穿：仅允许从高度匹配的出入口平滑上下坡
+        const closestX = Math.max(s.minX, Math.min(pos.x, s.maxX));
+        const closestZ = Math.max(s.minZ, Math.min(pos.z, s.maxZ));
         const dx = pos.x - closestX;
         const dz = pos.z - closestZ;
-        const distSq = dx * dx + dz * dz;
+        if (dx * dx + dz * dz < radius * radius) {
+          const coord = s.axis === 'z' ? closestZ : closestX;
+          const t = Math.max(0, Math.min(1, (coord - s.startCoord) / (s.endCoord - s.startCoord)));
+          const sy = s.startY + (s.endY - s.startY) * t;
+          if (sy > pos.y + 0.52) {
+            pushCircleOutAABB(pos, s.minX, s.maxX, s.minZ, s.maxZ, radius);
+          }
+        }
 
-        if (distSq < radius * radius) {
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            const push = radius - dist;
-            pos.x += (dx / dist) * push;
-            pos.z += (dz / dist) * push;
-          } else {
-            // 极端情况圆心已在盒内：沿最近边推出
-            const penL = Math.abs(pos.x - b.minX);
-            const penR = Math.abs(b.maxX - pos.x);
-            const penN = Math.abs(pos.z - b.minZ);
-            const penS = Math.abs(b.maxZ - pos.z);
-            const m = Math.min(penL, penR, penN, penS);
-            if (m === penL) pos.x = b.minX - radius;
-            else if (m === penR) pos.x = b.maxX + radius;
-            else if (m === penN) pos.z = b.minZ - radius;
-            else pos.z = b.maxZ + radius;
+        // 斜坡两侧护栏：从低端到高端全程阻挡横向穿栏，杜绝穿模与侧滑跌落
+        const rt = s.railThickness || 0.14;
+        const rh = s.railHeight || 0.96;
+        if (s.axis === 'z') {
+          for (let side = 0; side < 2; side += 1) {
+            const rMinX = side === 0 ? s.minX : s.maxX - rt;
+            const rMaxX = side === 0 ? s.minX + rt : s.maxX;
+            const rz = Math.max(s.minZ, Math.min(pos.z, s.maxZ));
+            const frac = Math.max(0, Math.min(1, (rz - s.startCoord) / (s.endCoord - s.startCoord)));
+            const railTopY = s.startY + (s.endY - s.startY) * frac + rh;
+            if (bodyMinY < railTopY) {
+              pushCircleOutAABB(pos, rMinX, rMaxX, s.minZ, s.maxZ, radius);
+            }
+          }
+        } else {
+          for (let side = 0; side < 2; side += 1) {
+            const rMinZ = side === 0 ? s.minZ : s.maxZ - rt;
+            const rMaxZ = side === 0 ? s.minZ + rt : s.maxZ;
+            const rx = Math.max(s.minX, Math.min(pos.x, s.maxX));
+            const frac = Math.max(0, Math.min(1, (rx - s.startCoord) / (s.endCoord - s.startCoord)));
+            const railTopY = s.startY + (s.endY - s.startY) * frac + rh;
+            if (bodyMinY < railTopY) {
+              pushCircleOutAABB(pos, s.minX, s.maxX, rMinZ, rMaxZ, radius);
+            }
           }
         }
       }
@@ -953,12 +1141,17 @@ export function createExpandedLevel(stage1) {
     pos.z = Math.max(ARENA_BOUNDS.minZ + radius, Math.min(ARENA_BOUNDS.maxZ - radius, pos.z));
   }
 
+  const tmpLosDelta = new THREE.Vector3();
+
   /**
-   * 精确射线与所有实体掩体/高台/地面的求交（供子弹、敌弹与敌人视线 LOS 检测共用）
+   * 精确射线与所有实体掩体/高台/斜坡/地面的求交（供子弹、敌弹与敌人视线 LOS 检测共用）
    */
   function raycastSolid(origin, dir, maxDist = 80, ignoreTags = null) {
     let bestT = maxDist;
-    let bestNormal = null;
+    let hasHit = false;
+    let bestNx = 0;
+    let bestNy = 1;
+    let bestNz = 0;
     let bestTag = null;
 
     // 1. 检测地面 y = 0
@@ -969,30 +1162,58 @@ export function createExpandedLevel(stage1) {
         const hz = origin.z + dir.z * tG;
         if (hx >= -30 && hx <= 30 && hz >= -32 && hz <= 28) {
           bestT = tG;
-          bestNormal = new THREE.Vector3(0, 1, 0);
+          hasHit = true;
+          bestNx = 0;
+          bestNy = 1;
+          bestNz = 0;
           bestTag = 'ground';
         }
       }
     }
 
-    // 2. 检测高台顶面（水平矩形平面）
+    // 2. 检测高台顶面与 3 条金属斜坡（彻底杜绝子弹与敌方视线穿透斜坡）
     for (let i = 0; i < walkableSurfaces.length; i += 1) {
       const s = walkableSurfaces[i];
-      if (s.type !== 'deck') continue;
-      if (Math.abs(dir.y) < 1e-5) continue;
-      const tD = (s.y - origin.y) / dir.y;
-      if (tD > 0.05 && tD < bestT) {
-        const hx = origin.x + dir.x * tD;
-        const hz = origin.z + dir.z * tD;
-        if (hx >= s.minX && hx <= s.maxX && hz >= s.minZ && hz <= s.maxZ) {
-          bestT = tD;
-          bestNormal = new THREE.Vector3(0, dir.y < 0 ? 1 : -1, 0);
-          bestTag = 'deck';
+      if (s.type === 'deck') {
+        if (Math.abs(dir.y) < 1e-5) continue;
+        const tD = (s.y - origin.y) / dir.y;
+        if (tD > 0.05 && tD < bestT) {
+          const hx = origin.x + dir.x * tD;
+          const hz = origin.z + dir.z * tD;
+          if (hx >= s.minX && hx <= s.maxX && hz >= s.minZ && hz <= s.maxZ) {
+            bestT = tD;
+            hasHit = true;
+            bestNx = 0;
+            bestNy = dir.y < 0 ? 1 : -1;
+            bestNz = 0;
+            bestTag = 'deck';
+          }
+        }
+      } else if (s.type === 'ramp') {
+        const slope = (s.endY - s.startY) / (s.endCoord - s.startCoord);
+        const origAxis = s.axis === 'z' ? origin.z : origin.x;
+        const dirAxis = s.axis === 'z' ? dir.z : dir.x;
+        const denom = dir.y - slope * dirAxis;
+        if (Math.abs(denom) < 1e-5) continue;
+        const tR = (s.startY - slope * s.startCoord - (origin.y - slope * origAxis)) / denom;
+        if (tR > 0.05 && tR < bestT) {
+          const hx = origin.x + dir.x * tR;
+          const hz = origin.z + dir.z * tR;
+          if (hx >= s.minX && hx <= s.maxX && hz >= s.minZ && hz <= s.maxZ) {
+            bestT = tR;
+            hasHit = true;
+            const sign = denom < 0 ? 1 : -1;
+            const invLen = 1 / Math.hypot(1, slope);
+            bestNx = s.axis === 'x' ? -slope * invLen * sign : 0;
+            bestNy = invLen * sign;
+            bestNz = s.axis === 'z' ? -slope * invLen * sign : 0;
+            bestTag = 'ramp';
+          }
         }
       }
     }
 
-    // 3. 检测所有实体 AABB（Slab 算法，极快零 GC）
+    // 3. 检测所有实体 AABB（Slab 算法，零中间对象分配）
     const invX = Math.abs(dir.x) > 1e-8 ? 1 / dir.x : 1e9;
     const invY = Math.abs(dir.y) > 1e-8 ? 1 / dir.y : 1e9;
     const invZ = Math.abs(dir.z) > 1e-8 ? 1 / dir.z : 1e9;
@@ -1019,32 +1240,40 @@ export function createExpandedLevel(stage1) {
       const tExit = Math.min(tmaxX, tmaxY, tmaxZ);
 
       if (tExit >= Math.max(0.05, tEnter) && tEnter < bestT) {
-        const tHit = tEnter > 0.05 ? tEnter : tExit;
+        const useEnter = tEnter > 0.05;
+        const tHit = useEnter ? tEnter : tExit;
         if (tHit < bestT) {
           bestT = tHit;
+          hasHit = true;
           bestTag = b.tag;
-          if (tEnter === tminX) bestNormal = new THREE.Vector3(dir.x > 0 ? -1 : 1, 0, 0);
-          else if (tEnter === tminY) bestNormal = new THREE.Vector3(0, dir.y > 0 ? -1 : 1, 0);
-          else bestNormal = new THREE.Vector3(0, 0, dir.z > 0 ? -1 : 1);
+          if (useEnter) {
+            if (tEnter === tminX) { bestNx = dir.x > 0 ? -1 : 1; bestNy = 0; bestNz = 0; }
+            else if (tEnter === tminY) { bestNx = 0; bestNy = dir.y > 0 ? -1 : 1; bestNz = 0; }
+            else { bestNx = 0; bestNy = 0; bestNz = dir.z > 0 ? -1 : 1; }
+          } else {
+            if (tExit === tmaxX) { bestNx = dir.x > 0 ? 1 : -1; bestNy = 0; bestNz = 0; }
+            else if (tExit === tmaxY) { bestNx = 0; bestNy = dir.y > 0 ? 1 : -1; bestNz = 0; }
+            else { bestNx = 0; bestNy = 0; bestNz = dir.z > 0 ? 1 : -1; }
+          }
         }
       }
     }
 
-    if (!bestNormal) return null;
+    if (!hasHit) return null;
     return {
       distance: bestT,
-      point: origin.clone().addScaledVector(dir, bestT),
-      normal: bestNormal,
+      point: new THREE.Vector3(origin.x + dir.x * bestT, origin.y + dir.y * bestT, origin.z + dir.z * bestT),
+      normal: new THREE.Vector3(bestNx, bestNy, bestNz),
       tag: bestTag,
     };
   }
 
   function hasLineOfSight(fromPos, toPos, ignoreTags = null) {
-    const delta = new THREE.Vector3().subVectors(toPos, fromPos);
-    const dist = delta.length();
+    tmpLosDelta.subVectors(toPos, fromPos);
+    const dist = tmpLosDelta.length();
     if (dist < 0.05) return true;
-    delta.divideScalar(dist);
-    const hit = raycastSolid(fromPos, delta, dist - 0.12, ignoreTags);
+    tmpLosDelta.divideScalar(dist);
+    const hit = raycastSolid(fromPos, tmpLosDelta, dist - 0.12, ignoreTags);
     return !hit;
   }
 

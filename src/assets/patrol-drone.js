@@ -267,28 +267,34 @@ export function createPatrolDrone(materials, options = {}) {
 
   chassisCol.buildInto(bodyPivot, materials, { castShadow, receiveShadow, namePrefix: 'drone_chassis' });
 
-  // 机身侧面工业编号涂装贴花（合并双侧贴片为 1 Draw Call）
-  const droneStencilTex = createStencilDecalTexture({
-    width: 384,
-    height: 128,
-    bg: '#161f29',
-    border: '#ff3450',
-    accent: '#ff8c24',
-    kicker: 'SECURITY UNIT // AUTONOMOUS',
-    title: 'AEGIS-04',
-    sub: 'PATROL · SECTOR 07',
-    showHazardBar: true,
-  });
-  const droneStencilMat = new THREE.MeshStandardMaterial({
-    map: droneStencilTex,
-    roughnessMap: materials.armorSlate.roughnessMap,
-    normalMap: materials.armorSlate.normalMap,
-    emissive: new THREE.Color(0xffffff),
-    emissiveMap: droneStencilTex,
-    emissiveIntensity: 0.28,
-    roughness: 0.55,
-    metalness: 0.35,
-  });
+  // 机身侧面工业编号涂装贴花（优先复用 heroMaterials 共享材质，省纹理与材质切换）
+  let ownedStencilTex = null;
+  let ownedStencilMat = null;
+  let droneStencilMat = materials.droneStencil;
+  if (!droneStencilMat) {
+    ownedStencilTex = createStencilDecalTexture({
+      width: 384,
+      height: 128,
+      bg: '#161f29',
+      border: '#ff3450',
+      accent: '#ff8c24',
+      kicker: 'SECURITY UNIT // AUTONOMOUS',
+      title: 'AEGIS-04',
+      sub: 'PATROL · SECTOR 07',
+      showHazardBar: true,
+    });
+    ownedStencilMat = new THREE.MeshStandardMaterial({
+      map: ownedStencilTex,
+      roughnessMap: materials.armorSlate.roughnessMap,
+      normalMap: materials.armorSlate.normalMap,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: ownedStencilTex,
+      emissiveIntensity: 0.28,
+      roughness: 0.55,
+      metalness: 0.35,
+    });
+    droneStencilMat = ownedStencilMat;
+  }
   const stencilGeos = [];
   for (const side of [-1, 1]) {
     const pg = new THREE.PlaneGeometry(0.18, 0.06);
@@ -563,7 +569,8 @@ export function createPatrolDrone(materials, options = {}) {
     triggerHitImpulse,
     update,
     dispose() {
-      droneStencilTex.dispose();
+      ownedStencilTex?.dispose();
+      ownedStencilMat?.dispose();
       mergedPlumeGeo.dispose();
       plumeMat.dispose();
       laserGeo.dispose();
