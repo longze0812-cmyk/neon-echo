@@ -16,7 +16,7 @@ import {
  * 结构：重型底座配电模块 + 三面可展开镂空工业护甲鳍片 + 中心琥珀/洋红脉冲呼吸能量核心柱 + 顶部多段式信号发射天线阵列
  */
 export function createSignalJammer(materials, options = {}) {
-  const { castShadow = true, receiveShadow = true } = options;
+  const { castShadow = true, receiveShadow = true, code = 'JAMMER-01' } = options;
 
   const root = new THREE.Group();
   root.name = 'SignalJammer_EchoBreaker';
@@ -268,7 +268,7 @@ export function createSignalJammer(materials, options = {}) {
     border: '#ff8c24',
     accent: '#ff2488',
     kicker: 'OBJECTIVE // ECHO-BREAKER',
-    title: 'JAMMER-01',
+    title: code,
     sub: 'HIGH RF OUTPUT · 12kV CORE',
     showHazardBar: true,
   });
@@ -440,8 +440,11 @@ export function createSignalJammer(materials, options = {}) {
 
   let hitFlash = 0.0;
   let hitShake = 0.0;
+  let destroyed = false;
+  let damagedRatio = 0.0;
 
   function triggerHitFlash(strength = 1.0) {
+    if (destroyed) return;
     hitFlash = Math.min(1.0, Math.max(hitFlash, strength));
     hitShake = Math.min(1.0, Math.max(hitShake, strength));
     coreShaderMat.uniforms.uHitFlash.value = hitFlash;
@@ -457,7 +460,28 @@ export function createSignalJammer(materials, options = {}) {
     return hitFlash;
   }
 
+  function setDamagedRatio(ratio) {
+    damagedRatio = Math.max(0, Math.min(1, ratio));
+  }
+
+  function setDestroyed(flag) {
+    destroyed = Boolean(flag);
+    coreColumn.visible = !destroyed;
+    rfWaveRing.visible = !destroyed;
+    if (destroyed) {
+      hitFlash = 0;
+      hitShake = 0;
+      coreShaderMat.uniforms.uHitFlash.value = 0;
+      antennaGroup.rotation.set(0.24, 0.15, -0.32);
+      setDeployProgress(1.0);
+    } else {
+      antennaGroup.rotation.set(0, 0, 0);
+      setDeployProgress(0.58);
+    }
+  }
+
   function update(dt, elapsed) {
+    if (destroyed) return;
     if (hitFlash > 0) {
       hitFlash = Math.max(0, hitFlash - dt * 5.8);
       coreShaderMat.uniforms.uHitFlash.value = hitFlash;
@@ -466,17 +490,17 @@ export function createSignalJammer(materials, options = {}) {
       hitShake = Math.max(0, hitShake - dt * 6.5);
     }
 
-    const shakeAmp = hitShake * 0.018;
+    const shakeAmp = hitShake * 0.018 + damagedRatio * 0.008;
     coreGroup.position.x = Math.sin(elapsed * 95.0) * shakeAmp;
     coreGroup.position.z = Math.cos(elapsed * 82.0) * shakeAmp;
-    antennaGroup.rotation.z = Math.sin(elapsed * 88.0) * hitShake * 0.032;
+    antennaGroup.rotation.z = Math.sin(elapsed * 88.0) * (hitShake * 0.032 + damagedRatio * 0.012);
 
-    emitterRingGroup.rotation.y = elapsed * (0.65 + hitFlash * 1.4);
-    rfWaveRing.rotation.y = -elapsed * 0.9;
+    emitterRingGroup.rotation.y += dt * (0.65 + hitFlash * 1.4 + damagedRatio * 1.2);
+    rfWaveRing.rotation.y -= dt * 0.9;
     rfWaveRing.position.y = 0.58 + Math.sin(elapsed * 2.2) * 0.06;
 
     // 3 片护甲鳍片随核心脉动与受击微抖张合
-    const breath = Math.sin(elapsed * 2.8) * 0.018 + hitShake * 0.038;
+    const breath = Math.sin(elapsed * (2.8 + damagedRatio * 4.0)) * (0.018 + damagedRatio * 0.025) + hitShake * 0.038;
     syncFinTransforms(baseDeployAngle + breath);
   }
 
@@ -493,6 +517,8 @@ export function createSignalJammer(materials, options = {}) {
     triggerHitFlash,
     setHitFlashImmediate,
     getHitFlash,
+    setDamagedRatio,
+    setDestroyed,
     update,
     dispose() {
       jammerPlaqueTex.dispose();

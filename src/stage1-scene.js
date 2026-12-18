@@ -54,12 +54,13 @@ function createInstanced(geometry, material, transforms, { castShadow = true, re
 }
 
 /**
- * 构建阶段 1 完整场景（精修版）
+ * 构建阶段 1 核心场景（支持阶段 4 56m × 56m 扩建战区无缝复用全部材质、布光与地标）
  */
-export function createStage1Scene(bakedAssets, initialTier = 'high') {
+export function createStage1Scene(bakedAssets, initialTier = 'high', options = {}) {
+  const { expandedArena = false } = options;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x050b16);
-  scene.fog = new THREE.FogExp2(0x06101e, 0.0128);
+  scene.fog = new THREE.FogExp2(0x06101e, expandedArena ? 0.0112 : 0.0128);
   scene.environment = bakedAssets.envMap;
 
   const qCfg = QUALITY_PRESETS[initialTier] || QUALITY_PRESETS.high;
@@ -252,21 +253,22 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), createCyberSkyMaterial());
   scene.add(skyDome);
 
-  const hemiLight = new THREE.HemisphereLight(0x23527a, 0x080e16, 0.44);
+  const hemiLight = new THREE.HemisphereLight(0x2c6492, 0x0b1420, expandedArena ? 0.62 : 0.44);
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0x70b2eb, 1.28);
-  dirLight.position.set(11, 18, -14);
+  const dirLight = new THREE.DirectionalLight(0x70b2eb, expandedArena ? 1.38 : 1.28);
+  dirLight.position.set(16, 26, -18);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.set(qCfg.shadowMapSize, qCfg.shadowMapSize);
   dirLight.shadow.camera.near = 2;
-  dirLight.shadow.camera.far = 52;
-  dirLight.shadow.camera.left = -16;
-  dirLight.shadow.camera.right = 16;
-  dirLight.shadow.camera.top = 16;
-  dirLight.shadow.camera.bottom = -16;
+  dirLight.shadow.camera.far = expandedArena ? 96 : 52;
+  const shadowExtent = expandedArena ? 32 : 16;
+  dirLight.shadow.camera.left = -shadowExtent;
+  dirLight.shadow.camera.right = shadowExtent;
+  dirLight.shadow.camera.top = shadowExtent;
+  dirLight.shadow.camera.bottom = -shadowExtent;
   dirLight.shadow.bias = -0.0005;
-  dirLight.shadow.normalBias = 0.025;
+  dirLight.shadow.normalBias = 0.028;
   scene.add(dirLight);
 
   const neonLights = [];
@@ -280,28 +282,36 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
 
   // 光随牌走、衰减自然：
   // 1) 「霓虹回响」下方偏前青色漫射光（避开牌面正中镜面高光）
-  addPointLight(0x00dcf5, 13, 14, [-5.4, 3.2, -5.0], { speed: 5.2, amp: 0.05, phase: 0.2 }, 2.0);
-  // 2) 「高压危险」下方暖琥珀/橙黄地面补光（严格匹配橙黄警示牌，替代无源粉红）
-  addPointLight(0xff8418, 16, 11.5, [-5.9, 1.35, -3.2], { speed: 8.6, amp: 0.07, phase: 1.7 }, 2.0);
-  // 3) 「天台停机坪」下方洋红地面补光（聚焦停机坪招牌下方与北侧停机坪圈）
-  addPointLight(0xff2480, 15, 12.0, [-3.6, 1.55, -7.7], { speed: 4.1, amp: 0.05, phase: 3.1 }, 2.0);
+  addPointLight(0x00dcf5, 13, 16, [-5.4, 3.2, -5.0], { speed: 5.2, amp: 0.05, phase: 0.2 }, 1.9);
+  // 2) 「高压危险」下方暖琥珀/橙黄地面补光
+  addPointLight(0xff8418, 16, 13.5, [-5.9, 1.45, -3.2], { speed: 8.6, amp: 0.07, phase: 1.7 }, 1.9);
+  // 3) 「天台停机坪」下方洋红地面补光
+  addPointLight(0xff2480, 15, 14.0, [-3.6, 1.55, -7.7], { speed: 4.1, amp: 0.05, phase: 3.1 }, 1.9);
   // 右侧空调与配电工业区暖琥珀钠灯
-  addPointLight(0xff9630, 13, 15, [7.6, 3.8, -4.0], null, 1.9);
-  addPointLight(0x38c0f5, 7, 12, [7.4, 2.4, 2.0], null, 2.0);
-  // 材质测试台均衡三点 Lookdev 雕塑光 + MAT-01 专属暗部颗粒与轮廓补光
-  addPointLight(0x76d6ff, 10.5, 13, [-3.6, 2.75, 9.2], null, 1.85);
-  addPointLight(0xff9842, 9.0, 13, [3.8, 2.75, 9.3], null, 1.85);
-  addPointLight(0xa4dcff, 4.8, 11, [0.0, 3.5, 8.8], null, 1.9);
-  // MAT-01（湿滑沥青，位于 X=-3.0）专属正面柔补光与左侧轮廓光，凸显粗骨料凹凸与裂纹
-  addPointLight(0x98d8ff, 5.2, 6.2, [-3.25, 1.78, 7.85], null, 2.0);
-  addPointLight(0xffb466, 3.2, 4.8, [-4.35, 1.65, 5.95], null, 2.0);
+  addPointLight(0xff9630, 14, 17, [7.6, 3.8, -4.0], null, 1.85);
+  let testBenchLight = null;
+  if (!expandedArena) {
+    addPointLight(0x38c0f5, 7, 12, [7.4, 2.4, 2.0], null, 2.0);
+    // 材质测试台均衡三点 Lookdev 雕塑光 + MAT-01 专属补光
+    addPointLight(0x76d6ff, 10.5, 13, [-3.6, 2.75, 9.2], null, 1.85);
+    addPointLight(0xff9842, 9.0, 13, [3.8, 2.75, 9.3], null, 1.85);
+    addPointLight(0xa4dcff, 4.8, 11, [0.0, 3.5, 8.8], null, 1.9);
+    addPointLight(0x98d8ff, 5.2, 6.2, [-3.25, 1.78, 7.85], null, 2.0);
+    addPointLight(0xffb466, 3.2, 4.8, [-4.35, 1.65, 5.95], null, 2.0);
+  } else {
+    // 扩建战区模式下，TestBench 默认隐藏不占 DC 与视野，仅在 showTestBench() 时点亮显示
+    testBenchLight = addPointLight(0x88dcff, 0, 14.0, [0.0, 3.0, 24.4], null, 1.85);
+    testBenchLight.visible = false;
+  }
 
   // =========================================================================
-  // 3. 天台主结构切片
+  // 3. 天台主结构切片（扩建战区模式下无缝延展至 56m × 56m，保持同等地面 UV 精度）
   // =========================================================================
-  const deckGeo = scaleUV(new THREE.BoxGeometry(28, 1.0, 28), 7, 7);
+  const deckW = expandedArena ? 56 : 28;
+  const deckD = expandedArena ? 56 : 28;
+  const deckGeo = scaleUV(new THREE.BoxGeometry(deckW, 1.0, deckD), expandedArena ? 14 : 7, expandedArena ? 14 : 7);
   const deckMesh = new THREE.Mesh(deckGeo, matAsphaltFloor);
-  deckMesh.position.set(0, -0.5, -1.5);
+  deckMesh.position.set(0, -0.5, expandedArena ? -2.0 : -1.5);
   deckMesh.receiveShadow = true;
   scene.add(deckMesh);
 
@@ -333,34 +343,35 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   helipadMesh.receiveShadow = true;
   scene.add(helipadMesh);
 
-  // 四周混凝土女儿墙
-  const parapetPieces = [
-    { pos: [0, 0.42, -15.3], scale: [28, 0.84, 0.46] },
-    { pos: [0, 0.36, 12.3], scale: [28, 0.72, 0.46] },
-    { pos: [-13.8, 0.42, -1.5], scale: [0.46, 0.84, 27.6] },
-    { pos: [13.8, 0.42, -1.5], scale: [0.46, 0.84, 27.6] },
-  ];
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 2, 1), matAsphaltSample, parapetPieces));
+  // 四周混凝土女儿墙与护栏（仅在非扩建模式下生成 28m 围栏；扩建战区模式下由 level.js 统一生成 56m 外圈）
+  if (!expandedArena) {
+    const parapetPieces = [
+      { pos: [0, 0.42, -15.3], scale: [28, 0.84, 0.46] },
+      { pos: [0, 0.36, 12.3], scale: [28, 0.72, 0.46] },
+      { pos: [-13.8, 0.42, -1.5], scale: [0.46, 0.84, 27.6] },
+      { pos: [13.8, 0.42, -1.5], scale: [0.46, 0.84, 27.6] },
+    ];
+    scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 2, 1), matAsphaltSample, parapetPieces));
 
-  // 护栏（InstancedMesh）
-  const postTransforms = [];
-  const railTransforms = [];
-  for (let x = -12.5; x <= 12.5; x += 2.5) {
-    postTransforms.push({ pos: [x, 1.24, -15.22], scale: [0.06, 0.84, 0.06] });
-  }
-  railTransforms.push({ pos: [0, 1.56, -15.22], scale: [25.6, 0.045, 0.045] });
-  railTransforms.push({ pos: [0, 1.22, -15.22], scale: [25.6, 0.035, 0.035] });
-  for (let z = -13.5; z <= 10.5; z += 2.4) {
-    postTransforms.push({ pos: [13.72, 1.24, z], scale: [0.06, 0.84, 0.06] });
-    postTransforms.push({ pos: [-13.72, 1.24, z], scale: [0.06, 0.84, 0.06] });
-  }
-  railTransforms.push({ pos: [13.72, 1.56, -1.5], scale: [0.045, 0.045, 24.4] });
-  railTransforms.push({ pos: [13.72, 1.22, -1.5], scale: [0.035, 0.035, 24.4] });
-  railTransforms.push({ pos: [-13.72, 1.56, -1.5], scale: [0.045, 0.045, 24.4] });
-  railTransforms.push({ pos: [-13.72, 1.22, -1.5], scale: [0.035, 0.035, 24.4] });
+    const postTransforms = [];
+    const railTransforms = [];
+    for (let x = -12.5; x <= 12.5; x += 2.5) {
+      postTransforms.push({ pos: [x, 1.24, -15.22], scale: [0.06, 0.84, 0.06] });
+    }
+    railTransforms.push({ pos: [0, 1.56, -15.22], scale: [25.6, 0.045, 0.045] });
+    railTransforms.push({ pos: [0, 1.22, -15.22], scale: [25.6, 0.035, 0.035] });
+    for (let z = -13.5; z <= 10.5; z += 2.4) {
+      postTransforms.push({ pos: [13.72, 1.24, z], scale: [0.06, 0.84, 0.06] });
+      postTransforms.push({ pos: [-13.72, 1.24, z], scale: [0.06, 0.84, 0.06] });
+    }
+    railTransforms.push({ pos: [13.72, 1.56, -1.5], scale: [0.045, 0.045, 24.4] });
+    railTransforms.push({ pos: [13.72, 1.22, -1.5], scale: [0.035, 0.035, 24.4] });
+    railTransforms.push({ pos: [-13.72, 1.56, -1.5], scale: [0.045, 0.045, 24.4] });
+    railTransforms.push({ pos: [-13.72, 1.22, -1.5], scale: [0.035, 0.035, 24.4] });
 
-  scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, postTransforms, { castShadow: false }));
-  scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matBrushedSteel, railTransforms, { castShadow: false }));
+    scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, postTransforms, { castShadow: false }));
+    scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matBrushedSteel, railTransforms, { castShadow: false }));
+  }
 
   // 左侧机械机房、高压变电间与右侧值班雨棚（按相同材质合批为 2 个静态网格，视觉 100% 一致，立省 6 Draw Calls）
   const gPenthouseMain = scaleUV(new THREE.BoxGeometry(4.8, 4.2, 8.6), 2.5, 1.6);
@@ -638,10 +649,11 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
     createInstanced(
       scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.4, 0.9),
       matBrushedSteel,
-      [...ductTransforms, ...signBackingBoxes, ...signFlangeCollars]
+      [...ductTransforms, ...signBackingBoxes, ...signFlangeCollars],
+      { castShadow: !expandedArena }
     )
   );
-  scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, signDarkHardware, { castShadow: true }));
+  scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, signDarkHardware, { castShadow: !expandedArena }));
 
   const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
   scene.add(
@@ -657,7 +669,20 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   // 6. 5 套 GPU 烘焙 PBR 材质测试台（100% 完整入画、零悬浮托架、合并几何体仅 5 Draw Calls）
   // =========================================================================
   const testBenchGroup = new THREE.Group();
+  const benchZOffset = expandedArena ? 15.6 : 0;
+  testBenchGroup.position.set(0, 0, benchZOffset);
+  if (expandedArena) {
+    testBenchGroup.visible = false;
+  }
   scene.add(testBenchGroup);
+
+  function setTestBenchVisible(visible) {
+    testBenchGroup.visible = Boolean(visible);
+    if (testBenchLight) {
+      testBenchLight.visible = Boolean(visible);
+      testBenchLight.intensity = visible ? 14.0 : 0;
+    }
+  }
 
   const benchBase = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(8.6, 0.14, 2.0), 4, 1), matBrushedSteel);
   benchBase.position.set(0, 0.07, 6.2);
@@ -808,28 +833,41 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   stripWingL.translate(-9.8, 20, 4.0);
   const stripWingR = new THREE.BoxGeometry(0.4, 30, 0.4);
   stripWingR.translate(9.8, 20, 4.0);
+  const towerCoreGlowMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0x00e6ff).multiplyScalar(1.95),
+    fog: true,
+  });
   megatowerGroup.add(
     new THREE.Mesh(
       mergeParts([innerCore, stripL1, stripR1, stripWingL, stripWingR]),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x00e6ff).multiplyScalar(1.95), fog: true })
+      towerCoreGlowMat
     )
   );
 
-  // 顶部洋红信标球 + 直指午夜天空的信标光束柱
-  const spireBeacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.9, 14, 10),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2480).multiplyScalar(2.8), fog: false })
-  );
+  // 顶部信标球 + 直指午夜天空的信标光束柱
+  const spireBeaconMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xff2480).multiplyScalar(2.8),
+    fog: false,
+  });
+  const spireBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.9, 14, 10), spireBeaconMat);
   spireBeacon.position.y = 72.5;
   megatowerGroup.add(spireBeacon);
 
-  // 合并静止全息外罩 + 冲天信标光束为 1 Draw Call；合并同色旋转光环为 2 Draw Calls（共省 3 Draw Calls）
+  // 合并静止全息外罩 + 冲天信标光束为 1 Draw Call；合并同色旋转光环为 2 Draw Calls
   const gSkyBeam = new THREE.CylinderGeometry(0.35, 1.35, 42, 16, 1, true);
   gSkyBeam.translate(0, 92.5, 0);
   const gHoloSheath = new THREE.CylinderGeometry(6.8, 8.8, 34, 32, 1, true);
   gHoloSheath.translate(0, 39, 0);
   const holoSheathMat = createHologramVeilMaterial(0x00e4ff, 0xff2480, 0.42);
   megatowerGroup.add(new THREE.Mesh(mergeParts([gSkyBeam, gHoloSheath]), holoSheathMat));
+
+  // 阶段 4 胜利信号恢复巨型脉冲光束（初始隐藏，全部干扰塔摧毁时直冲天际！）
+  const restoreBeamMat = createHologramVeilMaterial(0x00f6ff, 0x86ffff, 0.0);
+  const restoreBeamGeo = new THREE.CylinderGeometry(2.6, 5.2, 140, 28, 1, true);
+  restoreBeamGeo.translate(0, 72, 0);
+  const restoreBeamMesh = new THREE.Mesh(restoreBeamGeo, restoreBeamMat);
+  restoreBeamMesh.visible = false;
+  megatowerGroup.add(restoreBeamMesh);
 
   const holoRingMatCyan = createHologramVeilMaterial(0x00ecff, 0x62f5ff, 0.64);
   const holoRingMatMag = createHologramVeilMaterial(0xff2480, 0xff7bb8, 0.62);
@@ -861,11 +899,12 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   };
 
   for (let i = 0; i < 48; i++) {
-    const angle = -Math.PI * 0.92 + (i / 47) * Math.PI * 1.14;
-    const dist = 52 + rand() * 82;
+    const angle = -Math.PI * 0.96 + (i / 47) * Math.PI * 1.92;
+    const dist = (expandedArena ? 62 : 52) + rand() * 82;
     const bx = Math.sin(angle) * dist;
-    const bz = -Math.cos(angle) * dist - 10;
-    // 保留全息巨塔中央视觉走廊畅通无阻
+    const bz = -Math.cos(angle) * dist - 6;
+    // 保留 56m 天台外围安全净空与全息巨塔中央视觉走廊畅通无阻
+    if (expandedArena && Math.abs(bx) < 38 && bz > -42 && bz < 38) continue;
     if (Math.abs(bx - 0.4) < 18 && bz < -35 && bz > -115) continue;
 
     const bw = 6.5 + rand() * 12;
@@ -971,8 +1010,8 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
       index: 2,
       id: 'pbr-testbench',
       name: '5 套 GPU 烘焙 PBR 材质测试台近景特写',
-      position: [0.0, 1.48, 12.15],
-      target: [0.0, 1.02, 6.2],
+      position: [0.0, 1.48, 12.15 + benchZOffset],
+      target: [0.0, 1.02, 6.2 + benchZOffset],
       fov: 46,
     },
     {
@@ -1009,11 +1048,49 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
 
   scene.environmentIntensity = qCfg.envIntensity;
 
+  let towerRestoredTarget = 0;
+  let towerRestoredCurrent = 0;
+  const colMag = new THREE.Color(0xff2480);
+  const colCyanBright = new THREE.Color(0x00f6ff);
+  const colWhiteCyan = new THREE.Color(0x98ffff);
+
+  function setTowerRestored(level, immediate = false) {
+    towerRestoredTarget = Math.max(0, Math.min(1, level));
+    if (immediate) {
+      towerRestoredCurrent = towerRestoredTarget;
+      applyTowerRestoreVisual(0);
+    }
+  }
+
+  function applyTowerRestoreVisual(elapsed) {
+    const r = towerRestoredCurrent;
+    const pulse = 0.85 + 0.15 * Math.sin(elapsed * 5.2);
+    towerCoreGlowMat.color.setHex(0x00e6ff).multiplyScalar(1.95 + r * 1.45 * pulse);
+    spireBeaconMat.color.copy(colMag).lerp(colWhiteCyan, r).multiplyScalar(2.8 + r * 0.9);
+    holoSheathMat.uniforms.uAccent.value.copy(colMag).lerp(colCyanBright, r);
+    holoSheathMat.uniforms.uOpacity.value = 0.42 + r * 0.28;
+    holoRingMatMag.uniforms.uColor.value.copy(colMag).lerp(colCyanBright, r);
+    holoRingMatMag.uniforms.uAccent.value.setHex(0xff7bb8).lerp(colWhiteCyan, r);
+
+    restoreBeamMesh.visible = r > 0.02;
+    if (restoreBeamMesh.visible) {
+      restoreBeamMat.uniforms.uOpacity.value = r * (0.52 + 0.14 * Math.sin(elapsed * 4.0));
+      const scaleXZ = 0.65 + r * 0.55 + Math.sin(elapsed * 6.5) * 0.06;
+      restoreBeamMesh.scale.set(scaleXZ, 1.0, scaleXZ);
+    }
+  }
+
   function update(dt, elapsed) {
     wetShaderUniforms.uTime.value = elapsed;
 
-    holoRingsCyan.rotation.y = elapsed * 0.14;
-    holoRingsMag.rotation.y = -elapsed * 0.22;
+    if (Math.abs(towerRestoredTarget - towerRestoredCurrent) > 0.001) {
+      towerRestoredCurrent += (towerRestoredTarget - towerRestoredCurrent) * Math.min(1, dt * 2.2);
+    }
+    applyTowerRestoreVisual(elapsed);
+
+    const spinBoost = 1.0 + towerRestoredCurrent * 2.1;
+    holoRingsCyan.rotation.y += dt * 0.14 * spinBoost;
+    holoRingsMag.rotation.y -= dt * 0.22 * spinBoost;
 
     // 柔和呼吸微幅自转，便于肉眼检视法线凹凸与高光流动
     for (let i = 0; i < specimenMeshes.length; i++) {
@@ -1031,5 +1108,24 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
     cameraPresets,
     applyQuality,
     update,
+    setTowerRestored,
+    setTestBenchVisible,
+    addPointLight,
+    dirLight,
+    testBenchGroup,
+    megatowerGroup,
+    materials: {
+      matAsphaltFloor,
+      matAsphaltSample,
+      matBrushedSteel,
+      matPaintedMetal,
+      matCorrugated,
+      matFrostedGlass,
+      matDarkTrim,
+      matHazardYellow,
+      beaconMatCyan,
+      beaconMatAmber,
+      beaconMatMagenta,
+    },
   };
 }

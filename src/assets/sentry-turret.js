@@ -443,8 +443,8 @@ export function createSentryTurret(materials, options = {}) {
   pitchGroup.add(new THREE.Mesh(mergeNormalizedGeometries([ammoPlaqueGeo, sidePlaqueGeo]), ammoBoxMat));
 
   // 红色锁定预警激光细线（纤细锐利）
-  const lockLaserMat = createLaserBeamMaterial(0xff1634, 0.70);
-  const lockLaserGeo = new THREE.CylinderGeometry(0.0065, 0.0020, 4.2, 10, 1, true);
+  const lockLaserMat = createLaserBeamMaterial(0xff1634, 0.80);
+  const lockLaserGeo = new THREE.CylinderGeometry(0.0044, 0.0028, 4.2, 8, 1, true);
   lockLaserGeo.rotateX(Math.PI * 0.5);
   lockLaserGeo.translate(0, 0, 2.1);
   const lockLaser = new THREE.Mesh(lockLaserGeo, lockLaserMat);
@@ -463,22 +463,65 @@ export function createSentryTurret(materials, options = {}) {
   pitchGroup.add(muzzleRight);
 
   let hitShake = 0.0;
+  let externalAim = false;
+  let targetYaw = 0.0;
+  let targetPitch = -0.04;
+  let warningCharge = 0.0;
+  let destroyed = false;
 
   function triggerHitImpulse(strength = 1.0) {
     hitShake = Math.min(1.0, Math.max(hitShake, strength));
+  }
+
+  function setAimOverride(yawRad, pitchRad) {
+    externalAim = true;
+    targetYaw = yawRad;
+    targetPitch = Math.max(-0.55, Math.min(0.45, pitchRad));
+  }
+
+  function clearAimOverride() {
+    externalAim = false;
+  }
+
+  function setWarningCharge(level, beamLength = 4.2) {
+    warningCharge = Math.max(0, Math.min(1, level));
+    lockLaserMat.uniforms.uCharge.value = warningCharge;
+    lockLaser.visible = !destroyed;
+    const widthScale = 1.0 + warningCharge * 0.36;
+    const lenScale = Math.max(0.35, Math.min(8.5, beamLength / 4.2));
+    lockLaser.scale.set(widthScale, widthScale, lenScale);
+  }
+
+  function setDestroyed(flag) {
+    destroyed = Boolean(flag);
+    lockLaser.visible = !destroyed;
+    if (destroyed) {
+      warningCharge = 0;
+      lockLaserMat.uniforms.uCharge.value = 0;
+    }
   }
 
   function update(dt, elapsed) {
     if (hitShake > 0) {
       hitShake = Math.max(0, hitShake - dt * 6.8);
     }
+
+    if (destroyed) {
+      pitchGroup.rotation.x += (0.48 - pitchGroup.rotation.x) * Math.min(1, dt * 6.0);
+      return;
+    }
+
     const shakeYaw = Math.sin(elapsed * 92.0) * hitShake * 0.042;
     const shakePitch = Math.cos(elapsed * 78.0) * hitShake * 0.036;
 
-    // 哨戒模式平滑巡航扫描（幅度克制，确保特写镜头中稳定构图）
-    yawGroup.rotation.y = Math.sin(elapsed * 0.55) * 0.28 + shakeYaw;
-    pitchGroup.rotation.x = -0.04 + Math.sin(elapsed * 0.85) * 0.045 + shakePitch;
-    radarGroup.rotation.y = elapsed * 1.9;
+    if (externalAim) {
+      yawGroup.rotation.y = targetYaw + shakeYaw;
+      pitchGroup.rotation.x = targetPitch + shakePitch;
+    } else {
+      yawGroup.rotation.y = Math.sin(elapsed * 0.55) * 0.28 + shakeYaw;
+      pitchGroup.rotation.x = -0.04 + Math.sin(elapsed * 0.85) * 0.045 + shakePitch;
+    }
+    radarGroup.rotation.y += dt * (1.9 + warningCharge * 4.5);
   }
 
   return {
@@ -489,7 +532,12 @@ export function createSentryTurret(materials, options = {}) {
     radarGroup,
     muzzleLeft,
     muzzleRight,
+    lockLaser,
     triggerHitImpulse,
+    setAimOverride,
+    clearAimOverride,
+    setWarningCharge,
+    setDestroyed,
     update,
     dispose() {
       ammoBoxTex.dispose();

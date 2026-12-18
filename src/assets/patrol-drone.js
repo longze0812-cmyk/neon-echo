@@ -15,7 +15,7 @@ import {
  * 结构：多面体装甲壳体 + 四向倾斜涵道推进器（发光涡流环 + 旋转涡扇 + 尾流）+ 底部脉冲炮挂架 + 正面独眼红光传感器与扫描预警激光
  */
 export function createPatrolDrone(materials, options = {}) {
-  const { castShadow = true, receiveShadow = true } = options;
+  const { castShadow = true, receiveShadow = true, includeChargeLight = true } = options;
 
   const root = new THREE.Group();
   root.name = 'PatrolDrone_Aegis04';
@@ -368,9 +368,9 @@ export function createPatrolDrone(materials, options = {}) {
 
   eyeCol.buildInto(eyeGroup, materials, { castShadow: false, receiveShadow, namePrefix: 'drone_eye' });
 
-  // 预警红色扫描激光细束（起点精确锚定于激光准直镜口中心 [0.118, -0.020, 0.078]！）
-  const laserMat = createLaserBeamMaterial(0xff1634, 0.72);
-  const laserGeo = new THREE.CylinderGeometry(0.0060, 0.0018, 4.4, 10, 1, true);
+  // 预警红色扫描激光细束（起点精确锚定于激光准直镜口中心，纤细锐利无近景畸变！）
+  const laserMat = createLaserBeamMaterial(0xff1634, 0.80);
+  const laserGeo = new THREE.CylinderGeometry(0.0044, 0.0026, 4.4, 8, 1, true);
   laserGeo.rotateX(Math.PI * 0.5);
   laserGeo.translate(0, 0, 2.2);
   const laserBeam = new THREE.Mesh(laserGeo, laserMat);
@@ -417,9 +417,12 @@ export function createPatrolDrone(materials, options = {}) {
   chargeFlare.visible = false;
   eyeGroup.add(chargeFlare);
 
-  const chargeLight = new THREE.PointLight(0xff1432, 0, 3.6, 1.9);
-  chargeLight.position.set(0.118, -0.015, 0.14);
-  eyeGroup.add(chargeLight);
+  let chargeLight = null;
+  if (includeChargeLight) {
+    chargeLight = new THREE.PointLight(0xff1432, 0, 3.6, 1.9);
+    chargeLight.position.set(0.118, -0.015, 0.14);
+    eyeGroup.add(chargeLight);
+  }
 
   // =========================================================================
   // 4. 底部双轴挂架脉冲炮管（gunPodGroup —— 压暗顶部机壳防镜面过曝，清晰展现炮管与铜电容结构）
@@ -468,6 +471,7 @@ export function createPatrolDrone(materials, options = {}) {
   let warningCharge = 0.0;
   let lockedScanYaw = null;
   let lockedLaserPitch = null;
+  let laserLenScale = 1.0;
   let hitFlinchPitch = 0.0;
   let hitFlinchRoll = 0.0;
   let hitFlinchZ = 0.0;
@@ -475,22 +479,36 @@ export function createPatrolDrone(materials, options = {}) {
 
   function setWarningCharge(level, opts = {}) {
     warningCharge = Math.max(0, Math.min(1, level));
-    if (opts.scanYaw !== undefined) lockedScanYaw = opts.scanYaw;
-    if (opts.laserPitch !== undefined) lockedLaserPitch = opts.laserPitch;
+    if (opts.scanYaw !== undefined) {
+      lockedScanYaw = opts.scanYaw;
+      eyeGroup.rotation.y = lockedScanYaw;
+      gunPodGroup.rotation.y = lockedScanYaw * 0.65;
+    }
+    if (opts.laserPitch !== undefined) {
+      lockedLaserPitch = opts.laserPitch;
+      laserBeam.rotation.x = lockedLaserPitch;
+    }
+    if (opts.beamLength !== undefined) {
+      laserLenScale = Math.max(0.3, Math.min(8.5, opts.beamLength / 4.4));
+    } else if (warningCharge < 0.02) {
+      laserLenScale = 1.0;
+    }
     laserMat.uniforms.uCharge.value = warningCharge;
-    // 保持纤细锐利高能红线，不发胖成光棒
-    const beamScale = 1.0 + warningCharge * 0.55;
-    laserBeam.scale.set(beamScale, beamScale, 1.0);
+    // 保持纤细锐利高能红线，随目标距离精准延展且绝不发胖
+    const beamScale = 1.0 + warningCharge * 0.35;
+    laserBeam.scale.set(beamScale, beamScale, laserLenScale);
     chargeFlareMat.uniforms.uCharge.value = warningCharge;
     chargeFlare.visible = warningCharge > 0.02;
-    const flareScale = 0.65 + warningCharge * 0.55;
+    const flareScale = 0.65 + warningCharge * 0.62;
     chargeFlare.scale.set(flareScale, flareScale, 1);
-    chargeLight.intensity = warningCharge * 4.8;
+    if (chargeLight) chargeLight.intensity = warningCharge * 4.8;
   }
 
   function clearLockOverride() {
     lockedScanYaw = null;
     lockedLaserPitch = null;
+    laserLenScale = 1.0;
+    laserBeam.scale.set(1.0, 1.0, 1.0);
   }
 
   function triggerHitImpulse(strength = 1.0) {

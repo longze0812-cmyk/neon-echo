@@ -569,8 +569,13 @@ export function createRainStreakMaterial() {
         float fallSpan = aRainParams.z;
         float yOffset = fallSpan - mod(uTime * aRainParams.x + aRainParams.y * fallSpan, fallSpan);
 
-        vec3 basePos = instOrigin.xyz;
-        basePos.y = yOffset - 1.2;
+        // 围绕相机做 32m 周期包裹，确保 56m 大战区任意位置都有高密度细腻雨丝，零额外粒子开销
+        vec2 relXZ = mod(instOrigin.xz - cameraPosition.xz + 16.0, 32.0) - 16.0;
+        vec3 basePos = vec3(
+          cameraPosition.x + relXZ.x,
+          yOffset - 1.2 + max(0.0, cameraPosition.y - 3.0),
+          cameraPosition.z + relXZ.y
+        );
 
         vec3 toCam = cameraPosition - basePos;
         toCam.y = 0.0;

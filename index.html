@@ -4,17 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>霓虹回响 // NEON ECHO — 阶段 3 音效与打击感闭环</title>
+  <title>霓虹回响 // NEON ECHO</title>
   <style>
     :root {
       --bg-deep: #04080f;
-      --panel-bg: rgba(7, 14, 24, 0.72);
-      --panel-border: rgba(0, 232, 255, 0.28);
+      --panel-bg: rgba(6, 13, 24, 0.68);
+      --panel-strong: rgba(5, 11, 20, 0.84);
+      --border-cyan: rgba(0, 232, 255, 0.34);
+      --border-soft: rgba(128, 194, 230, 0.2);
       --cyan: #00e8ff;
       --magenta: #ff2a85;
-      --amber: #ff8c24;
-      --text-main: #d8ecf8;
-      --text-dim: #7b9bb2;
+      --amber: #ff8e26;
+      --danger: #ff3352;
+      --text-main: #e6f4ff;
+      --text-dim: #88a8bf;
       --font-mono: "Cascadia Code", "Consolas", "SFMono-Regular", Menlo, monospace;
       --font-sans: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
     }
@@ -49,7 +52,9 @@
       height: 100%;
     }
 
-    /* 赛博战术 GPU 烘焙加载遮罩 */
+    /* =====================================================================
+       1. GPU 烘焙赛博战术加载界面
+       ===================================================================== */
     #loading-screen {
       position: fixed;
       inset: 0;
@@ -59,8 +64,8 @@
       align-items: center;
       justify-content: center;
       background:
-        radial-gradient(circle at 50% 42%, rgba(0, 232, 255, 0.12), transparent 55%),
-        radial-gradient(circle at 75% 75%, rgba(255, 42, 133, 0.08), transparent 45%),
+        radial-gradient(circle at 50% 42%, rgba(0, 232, 255, 0.14), transparent 55%),
+        radial-gradient(circle at 76% 74%, rgba(255, 42, 133, 0.09), transparent 45%),
         #04080f;
       transition: opacity 0.45s ease, visibility 0.45s ease;
     }
@@ -74,9 +79,9 @@
     .loader-frame {
       width: min(520px, 88vw);
       padding: 26px 28px;
-      border: 1px solid rgba(0, 232, 255, 0.35);
-      background: rgba(6, 13, 24, 0.88);
-      box-shadow: 0 0 36px rgba(0, 232, 255, 0.14), inset 0 0 24px rgba(0, 232, 255, 0.04);
+      border: 1px solid rgba(0, 232, 255, 0.36);
+      background: rgba(6, 13, 24, 0.9);
+      box-shadow: 0 0 40px rgba(0, 232, 255, 0.15), inset 0 0 24px rgba(0, 232, 255, 0.05);
       position: relative;
     }
 
@@ -107,7 +112,7 @@
       font-size: 11px;
       letter-spacing: 0.24em;
       color: var(--cyan);
-      opacity: 0.85;
+      opacity: 0.88;
       margin-bottom: 6px;
     }
 
@@ -132,7 +137,7 @@
 
     .loader-bar-track {
       width: 100%;
-      height: 8px;
+      height: 7px;
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(0, 232, 255, 0.24);
       overflow: hidden;
@@ -142,8 +147,8 @@
     .loader-bar-fill {
       width: 0%;
       height: 100%;
-      background: linear-gradient(90deg, var(--cyan), #49f5ff 65%, var(--magenta));
-      box-shadow: 0 0 14px rgba(0, 232, 255, 0.75);
+      background: linear-gradient(90deg, var(--cyan), #6af6ff 65%, var(--magenta));
+      box-shadow: 0 0 14px rgba(0, 232, 255, 0.78);
       transition: width 0.08s linear;
     }
 
@@ -169,152 +174,767 @@
       flex-shrink: 0;
     }
 
-    /* 角落精简测试控制 UI（不影响画面观感，可隐藏） */
-    #hud-root {
+    /* =====================================================================
+       2. 通用电影级全屏遮罩层（开局简报 / 暂停 / 胜利战报 / 战术失联）
+       ===================================================================== */
+    .screen-overlay {
       position: fixed;
       inset: 0;
-      pointer-events: none;
-      z-index: 20;
-      transition: opacity 0.25s ease;
-    }
-
-    #hud-root.is-hidden {
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .hud-badge {
-      position: absolute;
-      top: 14px;
-      left: 16px;
+      z-index: 40;
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 6px 12px;
-      background: var(--panel-bg);
-      border: 1px solid var(--panel-border);
-      backdrop-filter: blur(8px);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      letter-spacing: 0.08em;
+      justify-content: center;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.28s ease, visibility 0.28s ease;
+    }
+
+    .screen-overlay.is-visible {
+      opacity: 1;
+      visibility: visible;
       pointer-events: auto;
     }
 
-    .hud-badge .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--cyan);
-      box-shadow: 0 0 8px var(--cyan);
+    /* 开始简报：精致通透偏下悬浮卡，上方完整展示全息巨塔与雨夜摩天楼天际线 */
+    #briefing-overlay {
+      align-items: flex-end;
+      padding: 28px 28px 46px;
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(4, 10, 20, 0.08) 0%, rgba(4, 9, 18, 0.56) 100%),
+        linear-gradient(180deg, rgba(3, 8, 16, 0.16) 0%, rgba(3, 8, 16, 0.06) 44%, rgba(3, 8, 16, 0.72) 100%);
     }
 
-    .hud-badge .title {
-      color: #eef9ff;
-      font-weight: 700;
+    .briefing-card {
+      width: min(620px, 92vw);
+      padding: 24px 30px 22px;
+      background: rgba(6, 13, 24, 0.68);
+      border: 1px solid rgba(0, 232, 255, 0.36);
+      box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.52),
+        0 0 38px rgba(0, 232, 255, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(8px);
+      position: relative;
     }
 
-    .hud-badge .metrics {
-      color: var(--text-dim);
-      border-left: 1px solid rgba(255, 255, 255, 0.14);
-      padding-left: 10px;
-    }
-
-    .hud-controls {
+    .briefing-card::before,
+    .briefing-card::after {
+      content: "";
       position: absolute;
-      top: 14px;
-      right: 16px;
+      width: 18px;
+      height: 18px;
+      border-style: solid;
+    }
+
+    .briefing-card::before {
+      top: -1px;
+      left: -1px;
+      border-color: var(--cyan);
+      border-width: 2px 0 0 2px;
+    }
+
+    .briefing-card::after {
+      bottom: -1px;
+      right: -1px;
+      border-color: var(--magenta);
+      border-width: 0 2px 2px 0;
+    }
+
+    .briefing-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.28em;
+      color: var(--cyan);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .briefing-kicker .tag-offline {
+      color: #6fe9c6;
+      border: 1px solid rgba(111, 233, 198, 0.34);
+      padding: 2px 8px;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+    }
+
+    .briefing-title {
+      font-size: clamp(32px, 4.4vw, 44px);
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #f4fbff;
+      text-shadow: 0 0 24px rgba(0, 232, 255, 0.36);
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+
+    .briefing-sub {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      letter-spacing: 0.34em;
+      color: var(--magenta);
+      margin-bottom: 20px;
+    }
+
+    .briefing-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 13px 16px;
+      margin-bottom: 18px;
+      background: rgba(3, 9, 18, 0.54);
+      border-left: 2px solid var(--cyan);
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: #cfe4f5;
+    }
+
+    .briefing-lines strong {
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .briefing-lines .hi-amber {
+      color: #ffb157;
+    }
+
+    .briefing-keys {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .key-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: rgba(12, 24, 40, 0.56);
+      border: 1px solid rgba(120, 175, 210, 0.18);
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .key-chip kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--cyan);
+      background: rgba(0, 232, 255, 0.12);
+      border: 1px solid rgba(0, 232, 255, 0.34);
+      padding: 2px 6px;
+      flex-shrink: 0;
+    }
+
+    .briefing-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .quality-row {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 7px;
-      background: var(--panel-bg);
-      border: 1px solid var(--panel-border);
-      backdrop-filter: blur(8px);
-      pointer-events: auto;
     }
 
-    .hud-group {
-      display: flex;
-      align-items: center;
-      gap: 3px;
-    }
-
-    .hud-divider {
-      width: 1px;
-      height: 16px;
-      background: rgba(255, 255, 255, 0.14);
-      margin: 0 2px;
-    }
-
-    .hud-label {
+    .quality-label {
       font-family: var(--font-mono);
-      font-size: 9px;
+      font-size: 11px;
+      letter-spacing: 0.12em;
       color: var(--text-dim);
-      letter-spacing: 0.08em;
-      margin-right: 2px;
+      margin-right: 4px;
     }
 
-    .hud-btn {
+    .cyber-btn-sm {
       appearance: none;
-      border: 1px solid rgba(120, 175, 210, 0.25);
-      background: rgba(12, 24, 40, 0.65);
-      color: var(--text-main);
+      border: 1px solid rgba(120, 175, 210, 0.28);
+      background: rgba(10, 22, 38, 0.7);
+      color: #bdd6e8;
       font-family: var(--font-mono);
-      font-size: 10px;
-      padding: 3px 6px;
+      font-size: 11px;
+      padding: 6px 11px;
       cursor: pointer;
+      letter-spacing: 0.08em;
       transition: all 0.15s ease;
     }
 
-    .hud-btn:hover {
+    .cyber-btn-sm:hover {
       border-color: var(--cyan);
       color: #ffffff;
     }
 
-    .hud-btn.is-active {
+    .cyber-btn-sm.is-active {
       background: rgba(0, 232, 255, 0.18);
       border-color: var(--cyan);
       color: var(--cyan);
-      box-shadow: 0 0 10px rgba(0, 232, 255, 0.22);
+      box-shadow: 0 0 12px rgba(0, 232, 255, 0.25);
     }
 
-    .hud-btn.is-accent.is-active,
-    .hud-btn.is-accent:hover {
-      border-color: var(--magenta);
-      color: #ff69ad;
-      background: rgba(255, 42, 133, 0.16);
+    .cyber-btn-sm.is-muted {
+      border-color: rgba(255, 58, 84, 0.6);
+      color: #ff7a8f;
+      background: rgba(255, 42, 72, 0.16);
     }
 
-    .hud-btn.is-s3 {
-      border-color: rgba(255, 140, 36, 0.36);
-      color: #ffd39b;
+    .cyber-btn-primary {
+      appearance: none;
+      border: 1px solid var(--cyan);
+      background: linear-gradient(135deg, rgba(0, 232, 255, 0.24), rgba(0, 148, 220, 0.36));
+      color: #f4feff;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      padding: 12px 26px;
+      cursor: pointer;
+      box-shadow: 0 0 24px rgba(0, 232, 255, 0.28), inset 0 0 16px rgba(0, 232, 255, 0.16);
+      transition: all 0.18s ease;
     }
 
-    .hud-btn.is-s3:hover {
-      border-color: var(--amber);
+    .cyber-btn-primary:hover {
+      background: linear-gradient(135deg, rgba(0, 232, 255, 0.42), rgba(0, 178, 240, 0.48));
+      box-shadow: 0 0 32px rgba(0, 232, 255, 0.52);
+      transform: translateY(-1px);
+    }
+
+    .cyber-btn-secondary {
+      appearance: none;
+      border: 1px solid rgba(155, 195, 225, 0.32);
+      background: rgba(12, 24, 40, 0.72);
+      color: #d0e5f5;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      padding: 11px 22px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .cyber-btn-secondary:hover {
+      border-color: var(--cyan);
       color: #ffffff;
-      background: rgba(255, 140, 36, 0.22);
     }
 
-    .hud-btn.is-muted {
-      border-color: rgba(255, 58, 84, 0.65);
-      background: rgba(255, 42, 72, 0.2);
+    /* 暂停 / 胜利 / 失联模态框 */
+    #pause-overlay,
+    #defeat-overlay {
+      background: rgba(3, 8, 16, 0.66);
+      backdrop-filter: blur(6px);
+    }
+
+    #victory-overlay {
+      background:
+        radial-gradient(circle at 50% 35%, rgba(0, 232, 255, 0.14), rgba(4, 10, 20, 0.68) 72%);
+    }
+
+    .modal-card {
+      width: min(490px, 90vw);
+      padding: 28px 32px;
+      background: rgba(6, 13, 24, 0.84);
+      border: 1px solid rgba(0, 232, 255, 0.38);
+      box-shadow: 0 22px 64px rgba(0, 0, 0, 0.6), 0 0 36px rgba(0, 232, 255, 0.14);
+      backdrop-filter: blur(12px);
+      position: relative;
+    }
+
+    .modal-card.is-danger {
+      border-color: rgba(255, 51, 82, 0.52);
+      box-shadow: 0 22px 64px rgba(0, 0, 0, 0.65), 0 0 36px rgba(255, 51, 82, 0.18);
+    }
+
+    .modal-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--cyan);
+      margin-bottom: 6px;
+    }
+
+    .modal-card.is-danger .modal-kicker {
+      color: var(--danger);
+    }
+
+    .modal-title {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #f4fbff;
+      margin-bottom: 8px;
+    }
+
+    .modal-desc {
+      font-size: 13px;
+      color: var(--text-dim);
+      margin-bottom: 20px;
+      line-height: 1.5;
+    }
+
+    .pause-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 13px;
+      color: #cbe0f0;
+      gap: 12px;
+    }
+
+    .pause-slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pause-slider-wrap input[type="range"] {
+      width: 150px;
+      accent-color: var(--cyan);
+      cursor: pointer;
+    }
+
+    .pause-slider-wrap span {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--cyan);
+      min-width: 44px;
+      text-align: right;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+
+    .stat-box {
+      padding: 12px 14px;
+      background: rgba(4, 10, 20, 0.68);
+      border: 1px solid rgba(0, 232, 255, 0.2);
+    }
+
+    .modal-card.is-danger .stat-box {
+      border-color: rgba(255, 51, 82, 0.28);
+    }
+
+    .stat-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--text-dim);
+      margin-bottom: 4px;
+    }
+
+    .stat-val {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    .modal-card.is-danger .stat-val {
       color: #ff7a8f;
     }
 
-    /* 阶段 3 极简动态赛博准星 & Hitmarker（仅 FPS 视角可见，0 Draw Call） */
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    /* =====================================================================
+       3. 电影级极简赛博实战 HUD（不遮挡核心战斗视野）
+       ===================================================================== */
+    #combat-hud {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.22s ease, visibility 0.22s ease;
+    }
+
+    #combat-hud.is-visible {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    /* 左上角：紧凑任务目标 + 计时 + 罗盘方向条 */
+    .hud-objective {
+      position: absolute;
+      top: 18px;
+      left: 20px;
+      width: 268px;
+      padding: 10px 14px;
+      background: linear-gradient(135deg, rgba(6, 14, 26, 0.72), rgba(6, 14, 26, 0.44));
+      border-left: 2px solid var(--cyan);
+      border-top: 1px solid rgba(0, 232, 255, 0.16);
+      backdrop-filter: blur(6px);
+    }
+
+    .obj-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .obj-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #eef8ff;
+    }
+
+    .obj-count {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--amber);
+    }
+
+    .obj-nodes-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .obj-nodes {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .jammer-node {
+      width: 26px;
+      height: 5px;
+      background: linear-gradient(90deg, var(--amber), var(--magenta));
+      box-shadow: 0 0 8px rgba(255, 142, 38, 0.65);
+      transition: all 0.25s ease;
+    }
+
+    .jammer-node.is-cleared {
+      background: var(--cyan);
+      box-shadow: 0 0 10px rgba(0, 232, 255, 0.8);
+      opacity: 0.45;
+    }
+
+    .obj-timer {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--cyan);
+      letter-spacing: 0.1em;
+    }
+
+    /* 轻量目标方位罗盘 */
+    #hud-compass-track {
+      position: relative;
+      height: 18px;
+      border-top: 1px solid rgba(140, 200, 235, 0.22);
+      border-bottom: 1px solid rgba(140, 200, 235, 0.12);
+      background: rgba(3, 9, 18, 0.4);
+      margin-bottom: 5px;
+      overflow: hidden;
+    }
+
+    #hud-compass-track::before {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: rgba(0, 232, 255, 0.45);
+    }
+
+    #hud-compass-markers {
+      position: absolute;
+      inset: 0;
+    }
+
+    .compass-pip {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #ffb156;
+      text-shadow: 0 0 8px rgba(255, 118, 36, 0.9);
+      white-space: nowrap;
+      line-height: 1;
+    }
+
+    .compass-pip i {
+      font-style: normal;
+      color: var(--magenta);
+      margin-right: 1px;
+    }
+
+    .compass-pip.is-edge {
+      opacity: 0.72;
+    }
+
+    .obj-hint {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-dim);
+      letter-spacing: 0.04em;
+    }
+
+    /* 顶部中央战术播报横幅 */
+    #tactical-toast {
+      position: absolute;
+      top: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      padding: 6px 18px;
+      background: rgba(6, 14, 26, 0.78);
+      border: 1px solid rgba(0, 232, 255, 0.45);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      color: #e6fbff;
+      text-shadow: 0 0 10px rgba(0, 232, 255, 0.55);
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      white-space: nowrap;
+    }
+
+    #tactical-toast[data-accent="amber"] {
+      border-color: rgba(255, 142, 38, 0.65);
+      color: #ffe0b8;
+      text-shadow: 0 0 12px rgba(255, 142, 38, 0.65);
+    }
+
+    #tactical-toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 左下角：紧凑护盾/生命条 */
+    #hud-health-panel {
+      position: absolute;
+      left: 22px;
+      bottom: 22px;
+      width: 224px;
+      padding: 10px 14px;
+      background: linear-gradient(135deg, rgba(6, 14, 26, 0.72), rgba(6, 14, 26, 0.38));
+      border-left: 2px solid var(--cyan);
+      backdrop-filter: blur(6px);
+    }
+
+    #hud-health-panel.is-low {
+      border-left-color: var(--danger);
+    }
+
+    .vital-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .vital-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--text-dim);
+    }
+
+    #hud-health-panel.is-recharging .vital-label {
+      color: #5ef5ff;
+    }
+
+    #hud-health-panel.is-low .vital-label {
+      color: #ff6e84;
+    }
+
+    #hud-health-value {
+      font-family: var(--font-mono);
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1;
+      color: #eefaff;
+      text-shadow: 0 0 12px rgba(0, 232, 255, 0.45);
+    }
+
+    #hud-health-panel.is-low #hud-health-value {
+      color: #ff5570;
+      text-shadow: 0 0 14px rgba(255, 51, 82, 0.7);
+    }
+
+    .vital-bar-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    #hud-health-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #00c4ff, #56f8ff);
+      box-shadow: 0 0 10px rgba(0, 232, 255, 0.65);
+      transition: width 0.1s linear;
+    }
+
+    #hud-health-panel.is-low #hud-health-fill {
+      background: linear-gradient(90deg, #ff2248, #ff6c56);
+      box-shadow: 0 0 12px rgba(255, 42, 72, 0.8);
+    }
+
+    /* 右下角：大号等宽弹药计数与换弹进度条 */
+    #hud-ammo-panel {
+      position: absolute;
+      right: 22px;
+      bottom: 22px;
+      min-width: 176px;
+      padding: 10px 16px;
+      text-align: right;
+      background: linear-gradient(225deg, rgba(6, 14, 26, 0.72), rgba(6, 14, 26, 0.38));
+      border-right: 2px solid var(--cyan);
+      backdrop-filter: blur(6px);
+    }
+
+    #hud-ammo-panel.is-low {
+      border-right-color: var(--danger);
+    }
+
+    .ammo-weapon-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      color: var(--text-dim);
+      margin-bottom: 2px;
+    }
+
+    .ammo-digits {
+      font-family: var(--font-mono);
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    #hud-ammo-current {
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1;
+      color: #f2fbff;
+      text-shadow: 0 0 14px rgba(0, 232, 255, 0.42);
+    }
+
+    #hud-ammo-panel.is-low #hud-ammo-current {
+      color: #ff5872;
+      text-shadow: 0 0 14px rgba(255, 51, 82, 0.72);
+    }
+
+    .ammo-sep {
+      font-size: 15px;
+      color: rgba(155, 195, 220, 0.45);
+    }
+
+    #hud-ammo-max {
+      font-size: 16px;
+      color: var(--text-dim);
+    }
+
+    #hud-reload-wrap {
+      margin-top: 6px;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    #hud-reload-wrap.is-visible {
+      opacity: 1;
+    }
+
+    #hud-reload-fill {
+      width: 0%;
+      height: 100%;
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
+    }
+
+    /* 受击边缘暗红渐变与四向方向弧 */
+    #damage-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 16;
+      opacity: 0;
+      background: radial-gradient(circle at 50% 50%, transparent 54%, rgba(190, 14, 42, 0.56) 100%);
+    }
+
+    .dmg-arc {
+      position: fixed;
+      pointer-events: none;
+      z-index: 17;
+      opacity: 0;
+    }
+
+    #dmg-arc-top {
+      top: 0;
+      left: 20%;
+      right: 20%;
+      height: 84px;
+      background: linear-gradient(180deg, rgba(255, 26, 62, 0.62), transparent);
+    }
+
+    #dmg-arc-bottom {
+      bottom: 0;
+      left: 20%;
+      right: 20%;
+      height: 84px;
+      background: linear-gradient(0deg, rgba(255, 26, 62, 0.62), transparent);
+    }
+
+    #dmg-arc-left {
+      left: 0;
+      top: 18%;
+      bottom: 18%;
+      width: 90px;
+      background: linear-gradient(90deg, rgba(255, 26, 62, 0.62), transparent);
+    }
+
+    #dmg-arc-right {
+      right: 0;
+      top: 18%;
+      bottom: 18%;
+      width: 90px;
+      background: linear-gradient(270deg, rgba(255, 26, 62, 0.62), transparent);
+    }
+
+    /* =====================================================================
+       4. 中心动态准星 & Hitmarker（极简干练）
+       ===================================================================== */
     #fps-reticle {
       position: fixed;
       top: 50%;
       left: 50%;
       width: 0;
       height: 0;
-      z-index: 15;
+      z-index: 22;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s ease;
-      --reticle-gap: 8px;
-      --reticle-color: rgba(112, 245, 255, 0.92);
+      transition: opacity 0.14s ease;
+      --reticle-gap: 7px;
+      --reticle-color: rgba(118, 246, 255, 0.92);
     }
 
     #fps-reticle.is-visible {
@@ -322,15 +942,15 @@
     }
 
     #fps-reticle.is-target-weak {
-      --reticle-color: rgba(255, 76, 128, 0.96);
+      --reticle-color: rgba(255, 72, 122, 0.96);
     }
 
     #fps-reticle.is-target-armor {
-      --reticle-color: rgba(255, 188, 72, 0.94);
+      --reticle-color: rgba(255, 190, 74, 0.95);
     }
 
     #fps-reticle.is-reloading .reticle-ticks {
-      opacity: 0.28;
+      opacity: 0.25;
     }
 
     .reticle-dot {
@@ -348,34 +968,33 @@
     .reticle-tick {
       position: absolute;
       background: var(--reticle-color);
-      box-shadow: 0 0 5px rgba(0, 232, 255, 0.55);
-      transition: background 0.1s ease;
+      box-shadow: 0 0 5px rgba(0, 232, 255, 0.52);
     }
 
     .reticle-tick.top {
       width: 1.6px;
-      height: 9px;
+      height: 8px;
       left: -0.8px;
       bottom: var(--reticle-gap);
     }
 
     .reticle-tick.bottom {
       width: 1.6px;
-      height: 9px;
+      height: 8px;
       left: -0.8px;
       top: var(--reticle-gap);
     }
 
     .reticle-tick.left {
       height: 1.6px;
-      width: 10px;
+      width: 9px;
       top: -0.8px;
       right: var(--reticle-gap);
     }
 
     .reticle-tick.right {
       height: 1.6px;
-      width: 10px;
+      width: 9px;
       top: -0.8px;
       left: var(--reticle-gap);
     }
@@ -384,11 +1003,10 @@
       position: absolute;
       top: 0;
       left: 0;
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       transform: translate(-50%, -50%);
       opacity: 0;
-      pointer-events: none;
     }
 
     #fps-hitmarker.is-visible {
@@ -399,11 +1017,10 @@
       width: 100%;
       height: 100%;
       display: block;
-      overflow: visible;
     }
 
     #fps-hitmarker .hm-line {
-      stroke: #72f6ff;
+      stroke: #74f6ff;
       stroke-width: 2.1;
       stroke-linecap: square;
       filter: drop-shadow(0 0 4px rgba(0, 238, 255, 0.85));
@@ -411,63 +1028,85 @@
 
     #fps-hitmarker.is-weakpoint .hm-line {
       stroke: #ff2a5e;
-      stroke-width: 2.6;
+      stroke-width: 2.5;
       filter: drop-shadow(0 0 6px rgba(255, 36, 92, 0.95));
     }
 
     #reticle-status {
       position: absolute;
-      top: 34px;
+      top: 28px;
       left: 50%;
       transform: translateX(-50%);
       font-family: var(--font-mono);
       font-size: 10px;
       letter-spacing: 0.14em;
       white-space: nowrap;
-      color: var(--cyan);
-      padding: 2px 8px;
-      border-radius: 2px;
+      color: #ff7c8f;
+      padding: 1px 7px;
       background: rgba(4, 10, 18, 0.72);
-      border: 1px solid rgba(0, 232, 255, 0.24);
-      text-shadow: 0 0 8px rgba(0, 0, 0, 0.85);
+      border: 1px solid rgba(255, 58, 92, 0.44);
     }
 
     #reticle-status:empty {
       display: none;
     }
 
-    #reticle-status.is-warn {
-      color: #ff6b80;
-      border-color: rgba(255, 58, 92, 0.48);
-      text-shadow: 0 0 10px rgba(255, 42, 85, 0.72);
-    }
-
-    #hud-restore {
+    /* =====================================================================
+       5. 默认隐藏的开发者调试栏（按 F9 或 window.__DEBUG__ 随时呼出）
+       ===================================================================== */
+    #dev-bar {
       position: fixed;
-      top: 12px;
+      top: 10px;
       right: 12px;
-      z-index: 25;
+      z-index: 60;
       display: none;
-      pointer-events: auto;
-      opacity: 0.55;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      background: rgba(5, 11, 20, 0.88);
+      border: 1px solid rgba(0, 232, 255, 0.35);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-dim);
+      backdrop-filter: blur(8px);
     }
 
-    #hud-restore.is-visible {
-      display: block;
+    #dev-bar.is-visible {
+      display: flex;
     }
 
-    #hud-restore:hover {
-      opacity: 1;
+    #dev-metrics {
+      color: var(--cyan);
+      padding-right: 6px;
+      border-right: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    .dev-btn {
+      appearance: none;
+      border: 1px solid rgba(120, 175, 210, 0.25);
+      background: rgba(12, 24, 40, 0.75);
+      color: #cde3f2;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 3px 6px;
+      cursor: pointer;
+    }
+
+    .dev-btn:hover,
+    .dev-btn.is-active {
+      border-color: var(--cyan);
+      color: var(--cyan);
     }
   </style>
 </head>
 <body>
   <div id="app"></div>
 
+  <!-- GPU 烘焙加载进度 -->
   <div id="loading-screen" data-loading="true">
     <div class="loader-frame">
-      <div class="loader-kicker">NEON ECHO // STAGE 03 AUDIO &amp; COMBAT JUICE</div>
-      <div class="loader-title">霓虹回响 <span>BALLISTICS &amp; SYNTH</span></div>
+      <div class="loader-kicker">NEON ECHO // OFFLINE PBR ENGINE</div>
+      <div class="loader-title">霓虹回响 <span>NEON ECHO</span></div>
       <div class="loader-bar-track">
         <div class="loader-bar-fill" id="loading-bar"></div>
       </div>
@@ -478,7 +1117,97 @@
     </div>
   </div>
 
-  <!-- 阶段 3 屏幕中心极简赛博动态准星 & Hitmarker -->
+  <!-- 1. 开局雨夜空降标题与简报界面 -->
+  <div id="briefing-overlay" class="screen-overlay">
+    <div class="briefing-card">
+      <div class="briefing-kicker">
+        <span>OPERATION // ROOFTOP BREACH · SECTOR 07</span>
+        <span class="tag-offline">100% OFFLINE BUILD</span>
+      </div>
+      <h1 class="briefing-title">霓虹回响</h1>
+      <div class="briefing-sub">NEON ECHO // RAIN-SOAKED COMBAT</div>
+
+      <div class="briefing-lines">
+        <div>01. 敌方在摩天楼天台架设了 <strong>3 座信号干扰塔</strong>，正在截断全息巨塔通信。</div>
+        <div>02. 穿越停机坪、<strong>东侧机电高台</strong>与<strong>西侧霓虹回廊</strong>，摧毁全部 <span class="hi-amber">3 / 3</span> 干扰塔。</div>
+        <div>03. 遭遇巡逻无人机与哨戒炮<strong>红线锁定预警</strong>时，及时借掩体规避并击穿弱点核心。</div>
+      </div>
+
+      <div class="briefing-keys">
+        <div class="key-chip"><kbd>WASD</kbd><span>战术移动</span></div>
+        <div class="key-chip"><kbd>SHIFT</kbd><span>冲刺推进</span></div>
+        <div class="key-chip"><kbd>SPACE</kbd><span>跳跃攀台</span></div>
+        <div class="key-chip"><kbd>LMB</kbd><span>脉冲射击</span></div>
+        <div class="key-chip"><kbd>R</kbd><span>战术换弹</span></div>
+        <div class="key-chip"><kbd>ESC</kbd><span>暂停 / 设置</span></div>
+      </div>
+
+      <div class="briefing-footer">
+        <div class="quality-row">
+          <span class="quality-label">画质</span>
+          <button class="cyber-btn-sm" data-quality="low">LOW</button>
+          <button class="cyber-btn-sm" data-quality="medium">MED</button>
+          <button class="cyber-btn-sm is-active" data-quality="high">HIGH</button>
+        </div>
+        <button class="cyber-btn-primary" id="btn-start-mission">点击空降天台 / START</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 电影级极简赛博实战 HUD -->
+  <div id="combat-hud">
+    <div class="hud-objective">
+      <div class="obj-top">
+        <span class="obj-title">信号干扰塔</span>
+        <span class="obj-count" id="hud-jammer-count">0 / 3</span>
+      </div>
+      <div class="obj-nodes-row">
+        <div class="obj-nodes">
+          <span class="jammer-node"></span>
+          <span class="jammer-node"></span>
+          <span class="jammer-node"></span>
+        </div>
+        <span class="obj-timer" id="hud-mission-timer">00:00</span>
+      </div>
+      <div id="hud-compass-track">
+        <div id="hud-compass-markers"></div>
+      </div>
+      <div class="obj-hint" id="hud-objective-hint">正在定位最近信号源...</div>
+    </div>
+
+    <div id="tactical-toast" data-accent="cyan"></div>
+
+    <div id="hud-health-panel">
+      <div class="vital-header">
+        <span class="vital-label" id="hud-health-status">TACTICAL SHIELD</span>
+        <span id="hud-health-value">100</span>
+      </div>
+      <div class="vital-bar-track">
+        <div id="hud-health-fill"></div>
+      </div>
+    </div>
+
+    <div id="hud-ammo-panel">
+      <div class="ammo-weapon-tag">NX-77 PULSE RIFLE</div>
+      <div class="ammo-digits">
+        <span id="hud-ammo-current">32</span>
+        <span class="ammo-sep">/</span>
+        <span id="hud-ammo-max">32</span>
+      </div>
+      <div id="hud-reload-wrap">
+        <div id="hud-reload-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 受击方向边缘暗红指示 -->
+  <div id="damage-vignette"></div>
+  <div id="dmg-arc-top" class="dmg-arc"></div>
+  <div id="dmg-arc-bottom" class="dmg-arc"></div>
+  <div id="dmg-arc-left" class="dmg-arc"></div>
+  <div id="dmg-arc-right" class="dmg-arc"></div>
+
+  <!-- 动态准星与 Hitmarker -->
   <div id="fps-reticle" aria-hidden="true">
     <div class="reticle-ticks">
       <div class="reticle-tick top"></div>
@@ -498,59 +1227,106 @@
     <div id="reticle-status"></div>
   </div>
 
-  <div id="hud-root">
-    <div class="hud-badge">
-      <span class="dot"></span>
-      <span class="title">NEON ECHO · S3</span>
-      <span class="metrics" id="hud-metrics">FPS -- · DC -- · HIGH</span>
-    </div>
+  <!-- 3. ESC 暂停菜单 -->
+  <div id="pause-overlay" class="screen-overlay">
+    <div class="modal-card">
+      <div class="modal-kicker">TACTICAL PAUSE // SYSTEM STANDBY</div>
+      <h2 class="modal-title">行动已暂停</h2>
+      <p class="modal-desc">可随时调节鼠标灵敏度、渲染画质档位或音频状态，按 ESC 立即返回天台战斗。</p>
 
-    <div class="hud-controls">
-      <div class="hud-group" id="quality-group">
-        <span class="hud-label">GFX</span>
-        <button class="hud-btn" data-quality="low">LOW</button>
-        <button class="hud-btn" data-quality="medium">MED</button>
-        <button class="hud-btn is-active" data-quality="high">HIGH</button>
+      <div class="pause-row">
+        <span>鼠标灵敏度</span>
+        <div class="pause-slider-wrap">
+          <input type="range" id="pause-sens-slider" min="0.25" max="2.2" step="0.05" value="1.0" />
+          <span id="pause-sens-value">1.00×</span>
+        </div>
       </div>
 
-      <div class="hud-divider"></div>
-
-      <div class="hud-group" id="preset-s1-group">
-        <span class="hud-label">S1</span>
-        <button class="hud-btn" data-preset="0" title="天台全貌 + 全息巨塔 (键 0)">0</button>
-        <button class="hud-btn" data-preset="1" title="湿滑积水倒影特写 (键 1)">1</button>
-        <button class="hud-btn" data-preset="2" title="TestBench 5套PBR材质 (键 2)">TB</button>
-        <button class="hud-btn" data-preset="3" title="3块中英文霓虹灯牌 (键 3)">3</button>
-        <button class="hud-btn" data-preset="4" title="高角俯瞰天台工业密度 (键 4)">4</button>
+      <div class="pause-row">
+        <span>渲染画质</span>
+        <div class="quality-row">
+          <button class="cyber-btn-sm" data-quality="low">LOW</button>
+          <button class="cyber-btn-sm" data-quality="medium">MED</button>
+          <button class="cyber-btn-sm is-active" data-quality="high">HIGH</button>
+        </div>
       </div>
 
-      <div class="hud-divider"></div>
-
-      <div class="hud-group" id="preset-s2-group">
-        <span class="hud-label">S2</span>
-        <button class="hud-btn is-accent is-active" data-preset="5" title="S2-0 第一人称持枪靶场视角 (键 5)">FPS</button>
-        <button class="hud-btn is-accent" data-preset="6" title="S2-1 脉冲步枪 3/4 侧面特写 (键 6)">RIFLE</button>
-        <button class="hud-btn is-accent" data-preset="7" title="S2-2 悬浮巡逻无人机近景 (键 7)">DRONE</button>
-        <button class="hud-btn is-accent" data-preset="8" title="S2-3 自动哨戒炮近景 (键 8)">TURRET</button>
-        <button class="hud-btn is-accent" data-preset="9" title="S2-4 信号干扰塔+敌方同框比例 (键 9)">GROUP</button>
+      <div class="pause-row">
+        <span>声音输出</span>
+        <button class="cyber-btn-sm" id="pause-mute-btn">音频：已开启 (M)</button>
       </div>
 
-      <div class="hud-divider"></div>
-
-      <div class="hud-group" id="s3-test-group">
-        <span class="hud-label">S3</span>
-        <button class="hud-btn is-s3" id="s3-fire-btn" title="脉冲步枪 5 连射演示 (左键也可开火)">FIRE</button>
-        <button class="hud-btn is-s3" id="s3-reload-btn" title="战术换弹动画演示 (快捷键 R)">RELOAD</button>
-        <button class="hud-btn" id="s3-mute-btn" title="切换 Web Audio 静音 (快捷键 M)">MUTE</button>
+      <div class="modal-actions">
+        <button class="cyber-btn-secondary" id="btn-restart-pause">重新部署</button>
+        <button class="cyber-btn-primary" id="btn-resume">继续行动</button>
       </div>
-
-      <div class="hud-divider"></div>
-
-      <button class="hud-btn" id="hud-hide-btn" title="隐藏控制条 (快捷键 H)">HIDE</button>
     </div>
   </div>
 
-  <button class="hud-btn" id="hud-restore" title="显示控制条 (快捷键 H)">UI</button>
+  <!-- 4. 任务胜利战报面板 -->
+  <div id="victory-overlay" class="screen-overlay">
+    <div class="modal-card">
+      <div class="modal-kicker">SIGNAL RESTORED // MISSION ACCOMPLISHED</div>
+      <h2 class="modal-title">全息巨塔通信已恢复</h2>
+      <p class="modal-desc">全部 3 座信号干扰塔已彻底清除，天台防空链路重新上线。</p>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">CLEAR TIME // 通关耗时</div>
+          <div class="stat-val" id="stat-victory-time">02:22</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">ACCURACY // 射击命中率</div>
+          <div class="stat-val" id="stat-victory-acc">74%</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">HOSTILES // 击毁敌方</div>
+          <div class="stat-val" id="stat-victory-kills">6 / 7</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">WEAKPOINTS // 弱点暴击</div>
+          <div class="stat-val" id="stat-victory-crits">29</div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="cyber-btn-primary" id="btn-victory-replay">再来一局 / REDEPLOY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 战术失联失败界面 -->
+  <div id="defeat-overlay" class="screen-overlay">
+    <div class="modal-card is-danger">
+      <div class="modal-kicker">CRITICAL FAILURE // SIGNAL LOST</div>
+      <h2 class="modal-title">战术失联</h2>
+      <p class="modal-desc">护盾过载击穿。利用天台掩体规避红线预警并等待护盾自动回充。</p>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">JAMMERS // 已摧毁干扰塔</div>
+          <div class="stat-val" id="stat-defeat-jammers">1 / 3</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">HOSTILES // 已击毁敌方</div>
+          <div class="stat-val" id="stat-defeat-kills">3 / 7</div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="cyber-btn-primary" id="btn-defeat-retry">立即重试 / RETRY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. 默认隐藏的 F9 开发者调试栏 -->
+  <div id="dev-bar">
+    <span id="dev-metrics">FPS -- · DC -- · HIGH</span>
+    <button class="dev-btn" data-preset="0">HERO</button>
+    <button class="dev-btn" data-preset="2">TB</button>
+    <button class="dev-btn" data-preset="5">ARENA</button>
+    <button class="dev-btn" id="dev-close-btn">× F9</button>
+  </div>
 
   <script type="module" src="/src/main.js"></script>
 </body>

@@ -8,10 +8,14 @@ import {
   saveQuality,
 } from './postprocessing.js';
 import { createStage1Scene } from './stage1-scene.js';
-import { attachStage2Showcase } from './stage2-showcase.js';
+import { createExpandedLevel } from './level.js';
+import { createHeroMaterials } from './assets/asset-kit.js';
+import { createPulseRifle } from './assets/pulse-rifle.js';
 import { createAudioEngine } from './audio.js';
 import { createCombatJuiceSystem } from './combat-juice.js';
-import { createWeaponController } from './weapon-controller.js';
+import { createAISystem } from './ai.js';
+import { createHudController, loadSavedSensitivity } from './hud.js';
+import { createGameController } from './game.js';
 import { initDebugInterface } from './debug.js';
 
 const appEl = document.getElementById('app');
@@ -19,30 +23,15 @@ const loadingScreen = document.getElementById('loading-screen');
 const loadingBar = document.getElementById('loading-bar');
 const loadingStage = document.getElementById('loading-stage');
 const loadingPercent = document.getElementById('loading-percent');
-const hudRoot = document.getElementById('hud-root');
-const hudMetrics = document.getElementById('hud-metrics');
-const hudHideBtn = document.getElementById('hud-hide-btn');
-const hudRestoreBtn = document.getElementById('hud-restore');
-const qualityButtons = Array.from(document.querySelectorAll('[data-quality]'));
-const presetButtons = Array.from(document.querySelectorAll('[data-preset]'));
-const s3FireBtn = document.getElementById('s3-fire-btn');
-const s3ReloadBtn = document.getElementById('s3-reload-btn');
-const s3MuteBtn = document.getElementById('s3-mute-btn');
-const reticleEls = {
-  root: document.getElementById('fps-reticle'),
-  hitmarker: document.getElementById('fps-hitmarker'),
-  statusLabel: document.getElementById('reticle-status'),
-};
 
 let currentQuality = loadSavedQuality();
-let activePresetIndex = 0;
-let uiVisible = true;
+let currentSens = loadSavedSensitivity();
 
 // =========================================================================
 // WebGL2 渲染器初始化
 // =========================================================================
 const renderer = new THREE.WebGLRenderer({
-  antialias: false, // 抗锯齿交由 HalfFloat HDR RenderTarget MSAA 接管
+  antialias: false,
   powerPreference: 'high-performance',
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -53,17 +42,18 @@ renderer.toneMappingExposure = 1.12;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 appEl.appendChild(renderer.domElement);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 400);
-camera.position.set(3.6, 2.2, 3.4);
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.05, 420);
+camera.position.set(4.8, 4.4, 15.8);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
-controls.maxDistance = 36;
-controls.minDistance = 0.45;
+controls.maxDistance = 68;
+controls.minDistance = 0.6;
 controls.maxPolarAngle = Math.PI * 0.495;
+controls.enabled = false;
 
-// 帧率统计
+// 帧率与渲染统计
 let fpsSampleFrames = 0;
 let fpsLastTime = performance.now();
 let currentFps = 60;
@@ -71,11 +61,18 @@ let lastRenderCalls = 0;
 let lastRenderTriangles = 0;
 
 let stage1 = null;
-let stage2 = null;
-let postfx = null;
+let level = null;
+let heroMaterials = null;
+let fpsWeaponRig = null;
+let fpsRifle = null;
+let ai = null;
 let audio = null;
 let combatJuice = null;
-let weaponController = null;
+let hud = null;
+let game = null;
+let postfx = null;
+let cameraPresets = [];
+
 let elapsed = 0;
 let lastTick = performance.now();
 
@@ -92,47 +89,6 @@ function hideLoadingScreen() {
   loadingScreen.classList.add('is-hidden');
 }
 
-function setUiVisible(visible) {
-  uiVisible = Boolean(visible);
-  if (hudRoot) hudRoot.classList.toggle('is-hidden', !uiVisible);
-  if (hudRestoreBtn) hudRestoreBtn.classList.toggle('is-visible', !uiVisible);
-}
-
-function syncQualityButtons() {
-  for (const btn of qualityButtons) {
-    btn.classList.toggle('is-active', btn.dataset.quality === currentQuality);
-  }
-}
-
-function syncPresetButtons() {
-  for (const btn of presetButtons) {
-    btn.classList.toggle('is-active', Number(btn.dataset.preset) === activePresetIndex);
-  }
-}
-
-function applyQuality(tier) {
-  if (!QUALITY_PRESETS[tier]) return currentQuality;
-  currentQuality = tier;
-  saveQuality(tier);
-  postfx?.applyQuality(tier);
-  stage1?.applyQuality(tier);
-  syncQualityButtons();
-  return currentQuality;
-}
-
-function getAllPresets() {
-  if (stage2) return stage2.allPresets;
-  if (stage1) return stage1.cameraPresets;
-  return [];
-}
-
-function syncMuteButton() {
-  if (!s3MuteBtn || !audio) return;
-  const muted = audio.isMuted();
-  s3MuteBtn.textContent = muted ? 'MUTED' : 'MUTE';
-  s3MuteBtn.classList.toggle('is-muted', muted);
-}
-
 function renderOneFrameImmediate() {
   if (!postfx) return;
   renderer.info.autoReset = false;
@@ -142,51 +98,44 @@ function renderOneFrameImmediate() {
   lastRenderTriangles = renderer.info.render.triangles;
 }
 
-function applyCameraPreset(indexOrId) {
-  const presets = getAllPresets();
-  if (!presets.length) return false;
+function applyQuality(tier) {
+  if (!QUALITY_PRESETS[tier]) return currentQuality;
+  currentQuality = tier;
+  saveQuality(tier);
+  postfx?.applyQuality(tier);
+  stage1?.applyQuality(tier);
+  hud?.setQualityUI(tier);
+  return currentQuality;
+}
 
+function applyCameraPreset(indexOrId) {
+  if (!cameraPresets.length) return false;
   let safeIndex = 0;
   if (typeof indexOrId === 'string') {
-    const found = presets.findIndex((p) => p.id === indexOrId);
-    safeIndex = found >= 0 ? found : Math.max(0, Math.min(presets.length - 1, Number(indexOrId) || 0));
+    const found = cameraPresets.findIndex((p) => p.id === indexOrId);
+    safeIndex = found >= 0 ? found : Math.max(0, Math.min(cameraPresets.length - 1, Number(indexOrId) || 0));
   } else {
-    safeIndex = Math.max(0, Math.min(presets.length - 1, Number(indexOrId) || 0));
+    safeIndex = Math.max(0, Math.min(cameraPresets.length - 1, Number(indexOrId) || 0));
   }
 
-  const preset = presets[safeIndex];
-  activePresetIndex = safeIndex;
-
-  stage2?.configureRigForPreset(preset);
-
+  const preset = cameraPresets[safeIndex];
+  stage1?.setTestBenchVisible?.(safeIndex === 2);
+  game?.enterDebugView(true);
   camera.fov = preset.fov || 50;
   camera.position.set(...preset.position);
   camera.updateProjectionMatrix();
-
   controls.target.set(...preset.target);
   controls.update();
-
-  weaponController?.syncCameraBasisFromCurrent(Boolean(preset.isFps));
-  syncPresetButtons();
   renderOneFrameImmediate();
   return true;
 }
 
-function ensureFpsRangeMode() {
-  const presets = getAllPresets();
-  const current = presets[activePresetIndex];
-  if (!current?.isFps) {
-    applyCameraPreset(5);
-  }
-}
-
-function applyStage3Shot(slotIndex) {
-  if (!weaponController) return null;
-  activePresetIndex = 5;
-  syncPresetButtons();
-  const res = weaponController.applyStage3Showcase(slotIndex);
+function applyStage4Shot(slotIndex) {
+  if (!game) return null;
+  stage1?.setTestBenchVisible?.(false);
+  const info = game.applyStage4Shot(slotIndex);
   renderOneFrameImmediate();
-  return res;
+  return info;
 }
 
 function getMetrics() {
@@ -200,75 +149,48 @@ function getMetrics() {
   };
 }
 
-// 提前注册 window.__DEBUG__，便于 verify.mjs 从页面加载伊始即监听 waitForReady()
+// 提前注册 window.__DEBUG__，便于 verify.mjs 从页面伊始即可 waitForReady()
 const debugApi = initDebugInterface({
-  defaultPresetIndex: 5,
   hideLoadingScreen,
-  getCameraPresets: getAllPresets,
+  startMission: (opts) => {
+    stage1?.setTestBenchVisible?.(false);
+    game?.startMission(opts);
+    renderOneFrameImmediate();
+    return true;
+  },
+  enterBriefing: () => {
+    stage1?.setTestBenchVisible?.(false);
+    game?.enterBriefing();
+    renderOneFrameImmediate();
+  },
+  getCameraPresets: () => cameraPresets,
   applyCameraPreset,
   getMetrics,
   setQuality: applyQuality,
-  setUiVisible,
-  getStage3Shots: () => weaponController?.stage3ShowcaseSpecs || [],
-  applyStage3Shot,
-  triggerFire: () => {
-    ensureFpsRangeMode();
-    return weaponController?.fireSingleShot() ?? false;
-  },
-  triggerBurst: (count = 5) => {
-    ensureFpsRangeMode();
-    return weaponController?.triggerDemoBurst(count) ?? false;
-  },
-  triggerReload: () => {
-    ensureFpsRangeMode();
-    return weaponController?.startReload({ force: true }) ?? false;
-  },
+  setDevBarVisible: (visible) => hud?.setDevBarVisible(visible) ?? false,
+  getStage4Shots: () => game?.stage4ShotSpecs || [],
+  applyStage4Shot,
+  triggerFire: () => game?.fireSingleShot() ?? false,
+  triggerReload: () => game?.startReload({ force: true }) ?? false,
   setMuted: (muted) => {
     const res = audio?.setMuted(muted) ?? false;
-    syncMuteButton();
+    hud?.setMutedUI(res);
     return res;
   },
-  setDroneWarningCharge: (level) => {
-    stage2?.assets.patrolDrone.setWarningCharge(level);
-    if (level > 0.2) audio?.playWarningCharge(0.65);
-    return true;
-  },
   testAudioEngine: () => audio?.runSelfTest(),
-  getCombatState: () => weaponController?.getState() ?? null,
+  getGameState: () => game?.getState() ?? null,
 });
 
-// 绑定 UI 控件
-qualityButtons.forEach((btn) => {
-  btn.addEventListener('click', () => applyQuality(btn.dataset.quality));
-});
-presetButtons.forEach((btn) => {
-  btn.addEventListener('click', () => applyCameraPreset(Number(btn.dataset.preset)));
-});
-s3FireBtn?.addEventListener('click', () => {
-  audio?.unlock();
-  ensureFpsRangeMode();
-  weaponController?.triggerDemoBurst(5);
-});
-s3ReloadBtn?.addEventListener('click', () => {
-  audio?.unlock();
-  ensureFpsRangeMode();
-  weaponController?.setAmmoCount(6);
-  weaponController?.startReload({ force: true });
-});
-s3MuteBtn?.addEventListener('click', () => {
-  audio?.unlock();
-  audio?.toggleMuted();
-  syncMuteButton();
-});
-hudHideBtn?.addEventListener('click', () => setUiVisible(false));
-hudRestoreBtn?.addEventListener('click', () => setUiVisible(true));
+// 全局快捷键：F9 开关开发者工具栏（默认隐藏），M 静音
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'h' || e.key === 'H') setUiVisible(!uiVisible);
-  if (e.key === 'm' || e.key === 'M') {
-    audio?.toggleMuted();
-    syncMuteButton();
+  if (e.code === 'F9') {
+    e.preventDefault();
+    hud?.setDevBarVisible(!hud.isDevBarVisible());
   }
-  if (e.key >= '0' && e.key <= '9') applyCameraPreset(Number(e.key));
+  if ((e.key === 'm' || e.key === 'M') && audio) {
+    const muted = audio.toggleMuted();
+    hud?.setMutedUI(muted);
+  }
 });
 
 window.addEventListener('resize', () => {
@@ -280,44 +202,122 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 启动流程：异步分帧 GPU 烘焙 -> 构建场景与 HDR 后期 -> 无缝进入渲染循环
+// 启动流程：异步分帧 GPU 烘焙 -> 总装阶段 4 立体天台战区、英雄资产、AI 与 HUD
 // =========================================================================
 async function bootstrap() {
-  syncQualityButtons();
-
   const bakedAssets = await bakePBRTexturesAsync(renderer, updateProgressUI);
-  stage1 = createStage1Scene(bakedAssets, currentQuality);
-  stage2 = attachStage2Showcase(stage1, camera, bakedAssets);
+
+  updateProgressUI(0.92, 'ASSEMBLING 56M ROOFTOP ARENA & HERO ASSETS...');
+  stage1 = createStage1Scene(bakedAssets, currentQuality, { expandedArena: true });
+  level = createExpandedLevel(stage1);
+  heroMaterials = createHeroMaterials(bakedAssets);
+
+  if (!camera.parent) stage1.scene.add(camera);
+
+  // 第一人称脉冲步枪挂架 + 柔和贴身双点武器补光
+  fpsWeaponRig = new THREE.Group();
+  fpsWeaponRig.name = 'FPSWeaponRig';
+  camera.add(fpsWeaponRig);
+
+  fpsRifle = createPulseRifle(heroMaterials, { castShadow: false, receiveShadow: true });
+  const fpsBasePos = new THREE.Vector3(0.204, -0.168, -0.488);
+  const fpsBaseRot = new THREE.Euler(0.030, 0.082, -0.022, 'YXZ');
+  fpsRifle.group.position.copy(fpsBasePos);
+  fpsRifle.group.rotation.copy(fpsBaseRot);
+  fpsWeaponRig.add(fpsRifle.group);
+
+  // 克制单点武器键光（确保拉丝枪身、铜线圈与全息瞄具在暗处依然高级立体，仅 1 盏贴身灯零开销）
+  const weaponKeyLight = new THREE.PointLight(0xa4e6ff, 3.6, 2.4, 1.85);
+  weaponKeyLight.position.set(-0.30, 0.36, -0.34);
+  fpsWeaponRig.add(weaponKeyLight);
+  fpsWeaponRig.visible = false;
+
   audio = createAudioEngine();
-  syncMuteButton();
   combatJuice = createCombatJuiceSystem({
     scene: stage1.scene,
     camera,
-    stage2,
+    fpsRifle,
     audio,
   });
-  weaponController = createWeaponController({
+
+  // 先建立回调桥，避免 ai 与 game 循环依赖
+  let gameRef = null;
+  ai = createAISystem({
+    scene: stage1.scene,
+    level,
+    heroMaterials,
+    combatJuice,
+    audio,
+    callbacks: {
+      onJammerDestroyed: (j, count, total) => gameRef?.onJammerDestroyed(j, count, total),
+      onEnemyDestroyed: (e, count, total) => gameRef?.onEnemyDestroyed(e, count, total),
+    },
+  });
+
+  hud = createHudController({
+    onStartMission: () => game?.startMission({ lockPointer: true }),
+    onResumeMission: () => game?.resumeMission(),
+    onRestartMission: () => game?.startMission({ lockPointer: true }),
+    onQualityChange: (tier) => applyQuality(tier),
+    onSensitivityChange: (val) => {
+      currentSens = val;
+      game?.setSensitivity(val);
+    },
+    onToggleMute: () => {
+      const m = audio.toggleMuted();
+      hud.setMutedUI(m);
+    },
+    onSelectCameraPreset: (idx) => applyCameraPreset(idx),
+  });
+  hud.setQualityUI(currentQuality);
+  hud.setSensitivityUI(currentSens);
+  hud.setMutedUI(audio.isMuted());
+
+  game = createGameController({
     camera,
     controls,
     domElement: renderer.domElement,
-    stage2,
+    stage1,
+    level,
+    ai,
+    fpsWeaponRig,
+    fpsRifle,
+    fpsBasePos,
+    fpsBaseRot,
     combatJuice,
     audio,
-    reticleEls,
+    hud,
+    initialSensitivity: currentSens,
   });
+  gameRef = game;
+
+  // 组装全套 6 个无遮挡标准验收机位（兼容 S1 全部 5 机位 + 阶段 4 立体战区高空全景）
+  cameraPresets = [
+    ...stage1.cameraPresets,
+    {
+      index: 5,
+      id: 's4-aerial-arena',
+      stage: 4,
+      name: '阶段 4 完整 56m 立体天台战区与 3 座干扰塔全景',
+      position: [...level.aerialOverviewPreset.position],
+      target: [...level.aerialOverviewPreset.target],
+      fov: level.aerialOverviewPreset.fov,
+    },
+  ];
+
   postfx = createPostProcessing(renderer, stage1.scene, camera, currentQuality);
 
-  // 预热编译全部主场景、英雄资产与阶段 3 特效池着色器，杜绝首次开火掉帧
-  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & COMBAT VFX SHADERS...');
-  stage2.configureRigForPreset(stage2.allPresets[5]);
+  // 预热编译全部着色器与特效池，确保开火和爆炸首帧丝滑零卡顿
+  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & COMBAT SHADERS...');
+  fpsWeaponRig.visible = true;
   renderer.compile(stage1.scene, camera);
-  stage1.update(0.016, 1.5);
-  stage2.update(0.016, 1.5);
-  weaponController.update(0.016, 1.5);
-  combatJuice.update(0.016, 1.5);
-  applyCameraPreset(2);
-  applyCameraPreset(9);
-  applyCameraPreset(5);
+  fpsWeaponRig.visible = false;
+
+  stage1.update(0.016, 1.0);
+  ai.update(0.016, 1.0, { playerEyePos: null, combatActive: false });
+  combatJuice.update(0.016, 1.0);
+  game.enterBriefing();
+  renderOneFrameImmediate();
 
   hideLoadingScreen();
   debugApi.markReady();
@@ -337,14 +337,11 @@ function animate(now) {
     controls.update();
   }
   stage1.update(dt, elapsed);
-  stage2?.update(dt, elapsed);
-  weaponController?.update(dt, elapsed);
+  game?.update(dt, elapsed);
   combatJuice?.update(dt, elapsed);
 
-  // EffectComposer 内含多个后处理 Pass，我们统计主场景 RenderPass 的真实几何 Draw Calls
-  const infoBefore = renderer.info;
-  infoBefore.autoReset = false;
-  infoBefore.reset();
+  renderer.info.autoReset = false;
+  renderer.info.reset();
   postfx.render(elapsed);
   lastRenderCalls = renderer.info.render.calls;
   lastRenderTriangles = renderer.info.render.triangles;
@@ -355,9 +352,7 @@ function animate(now) {
     currentFps = (fpsSampleFrames * 1000) / fpsDelta;
     fpsSampleFrames = 0;
     fpsLastTime = now;
-    if (hudMetrics) {
-      hudMetrics.textContent = `FPS ${Math.round(currentFps)} · DC ${lastRenderCalls} · ${currentQuality.toUpperCase()}`;
-    }
+    hud?.updateDevMetrics(`FPS ${Math.round(currentFps)} · DC ${lastRenderCalls} · ${currentQuality.toUpperCase()}`);
   }
 }
 

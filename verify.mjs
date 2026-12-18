@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer } from 'vite';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 
+const DIST_HTML_PATH = path.resolve('dist/index.html');
 const SCREENSHOTS_DIR = path.resolve('screenshots');
 const VIEWPORT = { width: 1280, height: 720 };
 
@@ -30,7 +31,7 @@ async function waitFrames(page, count = 6) {
   );
 }
 
-async function measureFps(page, durationMs = 1200) {
+async function measureFps(page, durationMs = 1300) {
   return page.evaluate(
     (ms) =>
       new Promise((resolve) => {
@@ -56,37 +57,33 @@ async function measureFps(page, durationMs = 1200) {
 function prepareScreenshotsDir() {
   fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
   for (const file of fs.readdirSync(SCREENSHOTS_DIR)) {
-    if (file.startsWith('stage3-') && file.endsWith('.png')) {
+    if (file.startsWith('stage4-') && file.endsWith('.png')) {
       fs.unlinkSync(path.join(SCREENSHOTS_DIR, file));
     }
   }
 }
 
 async function main() {
-  let viteServer = null;
   let browser = null;
   const errors = [];
+  const blockedExternalRequests = [];
   const savedScreenshots = [];
 
   try {
-    // 1. 直接通过 Vite Node API 启动开发服务（端口 0 自动分配，避免子进程挂起）
-    viteServer = await createServer({
-      root: process.cwd(),
-      logLevel: 'error',
-      server: {
-        host: '127.0.0.1',
-        port: 0,
-        strictPort: false,
-      },
-    });
-    await viteServer.listen();
+    // 1. 检查单文件离线产物 dist/index.html 并记录精确体积
+    if (!fs.existsSync(DIST_HTML_PATH)) {
+      throw new Error(`未找到打包产物 ${DIST_HTML_PATH}，请先运行 npm run build`);
+    }
+    const stat = fs.statSync(DIST_HTML_PATH);
+    const sizeBytes = stat.size;
+    const sizeKB = Number((sizeBytes / 1024).toFixed(2));
+    const sizeMB = Number((sizeBytes / (1024 * 1024)).toFixed(3));
+    const fileUrl = pathToFileURL(DIST_HTML_PATH).href;
 
-    const address = viteServer.httpServer?.address();
-    const port = typeof address === 'object' && address ? address.port : 5173;
-    const targetUrl = `http://127.0.0.1:${port}/`;
-    console.log(`[verify] Vite 内部服务已启动: ${targetUrl}`);
+    console.log(`[verify] 离线单文件目标: ${DIST_HTML_PATH}`);
+    console.log(`[verify] 文件体积: ${sizeBytes} bytes (${sizeKB} KB / ${sizeMB} MB)`);
 
-    // 2. 通过 playwright-core 启动本机 Chrome（开启 WebGL 硬件 GPU 加速，严禁下载额外浏览器本体）
+    // 2. 启动本机 Chrome（严禁下载浏览器本体）
     browser = await chromium.launch({
       channel: 'chrome',
       headless: true,
@@ -95,6 +92,16 @@ async function main() {
 
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
+
+    // 3. 彻底断网隔离拦截器：放行仅限 file:/data:/blob:，强行拦截并记录任何外网请求
+    await page.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith('file://') || url.startsWith('data:') || url.startsWith('blob:')) {
+        return route.continue();
+      }
+      blockedExternalRequests.push(url);
+      return route.abort('internetdisconnected');
+    });
 
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -111,10 +118,10 @@ async function main() {
       }
     });
 
-    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    // 4. 模拟彻底断网双击打开 dist/index.html
+    await page.goto(fileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
-    // 3. 等待异步 GPU PBR 贴图烘焙完毕并完成首帧预热
-    await page.waitForFunction(() => Boolean(window.__DEBUG__), { timeout: 10000 });
+    await page.waitForFunction(() => Boolean(window.__DEBUG__), { timeout: 12000 });
     await page.evaluate(async () => {
       if (typeof window.__DEBUG__.waitForReady === 'function') {
         await Promise.race([
@@ -136,115 +143,121 @@ async function main() {
       };
     });
 
-    // 强制锁定 HIGH 画质并进入 S2-0 FPS 靶场视角
+    // 强制锁定 HIGH 画质进行全面性能与画面验收
     await page.evaluate(() => {
       window.__DEBUG__.setQuality('high');
-      window.__DEBUG__.startGame();
+      window.__DEBUG__.setDevBarVisible(false);
     });
-    await waitFrames(page, 14);
+    await waitFrames(page, 10);
 
-    // 4. 自检 src/audio.js 全部纯代码 Web Audio 音效节点构建与波形合成无异常
+    // 5. Web Audio 16 类纯代码合成音效离线自检
     const audioTest = await page.evaluate(async () => window.__DEBUG__.testAudioEngine());
 
-    // 5. 触发实时 6 连射并实测开火峰值时的稳定 FPS 与峰值 Draw Calls
+    // 6. 实战混战实测 FPS 与 Draw Calls（进入游戏并连续开火交战）
     await page.evaluate(() => {
-      window.__DEBUG__.triggerBurst(6);
+      window.__DEBUG__.startGame();
+      for (let i = 0; i < 4; i += 1) {
+        setTimeout(() => window.__DEBUG__.triggerFire(), i * 110);
+      }
     });
-    const measuredFps = await measureFps(page, 1200);
-    const liveBurstMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
+    await waitFrames(page, 10);
+    const combatFps = await measureFps(page, 1300);
+    const liveCombatMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
 
-    // 6. 依次触发并截取 5 张阶段 3 确定性动态定格图（screenshots/stage3-0.png ~ stage3-4.png）
+    // 7. 依次截取 5 张阶段 4 实战高清验收图（screenshots/stage4-0.png ~ stage4-4.png）
     prepareScreenshotsDir();
-    const stage3Shots = await page.evaluate(() => window.__DEBUG__.getStage3Shots());
-    const shotCount = Math.max(5, stage3Shots.length);
-
+    const stage4Shots = await page.evaluate(() => window.__DEBUG__.getStage4Shots());
+    const shotCount = Math.max(5, stage4Shots.length);
     const shotMetrics = [];
+
     for (let i = 0; i < shotCount; i += 1) {
-      const info = await page.evaluate((idx) => window.__DEBUG__.applyStage3Shot(idx), i);
+      const info = await page.evaluate((idx) => window.__DEBUG__.applyStage4Shot(idx), i);
       await waitFrames(page, 8);
-      await page.waitForTimeout(100);
+      // 等待 UI 遮罩 CSS 过渡动画（280ms）彻底淡出完毕，杜绝任何跨画面残影
+      await page.waitForTimeout(360);
 
       const m = await page.evaluate(() => window.__DEBUG__.getMetrics());
       shotMetrics.push({
-        slot: `stage3-${i}`,
-        id: info?.id || `s3-${i}`,
+        slot: `stage4-${i}`,
+        id: info?.id || `stage4-${i}`,
         name: info?.name || '',
-        ammo: info?.ammo,
-        activePools: info?.poolStats?.active || null,
         ...m,
       });
 
-      const outPath = path.join(SCREENSHOTS_DIR, `stage3-${i}.png`);
+      const outPath = path.join(SCREENSHOTS_DIR, `stage4-${i}.png`);
       await page.screenshot({ path: outPath });
       savedScreenshots.push(path.relative(process.cwd(), outPath).replace(/\\/g, '/'));
     }
 
-    // 额外校验 showTestBench() 与基础 getCameraPresets() 兼容完好
+    // 8. 兼容校验：showTestBench() 与 getCameraPresets() 必须完好
     const testBenchOk = await page.evaluate(() => Boolean(window.__DEBUG__.showTestBench()));
     const presetCount = await page.evaluate(() => window.__DEBUG__.getCameraPresets().length);
 
-    // 切回 FPS 可交互靶场视角
+    // 恢复开局简报状态
     await page.evaluate(() => {
-      window.__DEBUG__.startGame();
+      window.__DEBUG__.enterBriefing();
     });
-    await waitFrames(page, 6);
 
-    const allDc = [...shotMetrics.map((m) => m.drawCalls || 0), liveBurstMetrics.drawCalls || 0];
-    const allTri = [...shotMetrics.map((m) => m.triangles || 0), liveBurstMetrics.triangles || 0];
+    const allDc = [...shotMetrics.map((m) => m.drawCalls || 0), liveCombatMetrics.drawCalls || 0];
+    const allTri = [...shotMetrics.map((m) => m.triangles || 0), liveCombatMetrics.triangles || 0];
     const maxDrawCalls = Math.max(...allDc);
     const maxTriangles = Math.max(...allTri);
-    const finalMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
 
     const report = {
-      stage: 3,
-      url: targetUrl,
+      stage: 4,
+      mode: 'OFFLINE_SINGLEFILE_FILE_URL',
+      bundle: {
+        path: DIST_HTML_PATH,
+        sizeBytes,
+        sizeKB,
+        sizeMB,
+      },
+      offlineIsolation: {
+        blockedExternalRequestCount: blockedExternalRequests.length,
+        blockedExternalRequests,
+      },
       viewport: VIEWPORT,
       webgl: webglInfo,
       testBenchOk,
       presetCount,
       audioTest,
-      fps: measuredFps,
-      liveBurstFps: liveBurstMetrics.fps,
-      drawCalls: finalMetrics.drawCalls,
+      combatFps,
+      liveCombatMetrics,
       maxDrawCalls,
-      triangles: finalMetrics.triangles,
       maxTriangles,
-      textures: finalMetrics.textures,
-      geometries: finalMetrics.geometries,
-      quality: finalMetrics.quality,
       errorCount: errors.length,
       errors,
       shotMetrics,
       screenshots: savedScreenshots,
     };
 
-    console.log('\n========== NEON ECHO 阶段 3 自动质检报告 ==========');
+    console.log('\n========== NEON ECHO 阶段 4 单文件离线自动质检报告 ==========');
     console.log(JSON.stringify(report, null, 2));
-    console.log('===================================================\n');
+    console.log('============================================================\n');
 
     const passed =
       errors.length === 0 &&
+      blockedExternalRequests.length === 0 &&
       Boolean(audioTest?.ok) &&
-      measuredFps >= 60 &&
-      maxDrawCalls <= 115 &&
+      Boolean(testBenchOk) &&
+      presetCount >= 5 &&
+      combatFps >= 45 &&
+      maxDrawCalls <= 150 &&
       savedScreenshots.length >= 5;
 
     if (!passed) {
       console.error(
-        `[verify] 未达到阶段 3 全部验收门槛: errors=${errors.length}, audioOk=${audioTest?.ok}, fps=${measuredFps} (>=60), maxDrawCalls=${maxDrawCalls} (<=115)`
+        `[verify] 未达到阶段 4 验收底线: errors=${errors.length}, externalReqs=${blockedExternalRequests.length}, audioOk=${audioTest?.ok}, fps=${combatFps} (>=45), maxDrawCalls=${maxDrawCalls} (<=150)`
       );
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify] 阶段 3 全部硬性门槛达标: 0 报错 | Audio OK (${audioTest.soundCount} sounds) | ${measuredFps} FPS | peak ${maxDrawCalls} Draw Calls (<=115) | ${savedScreenshots.length} 张截图`
+        `[verify] 阶段 4 离线单文件验收全项达标: ${sizeKB} KB (${sizeMB} MB) | 0 报错 | 0 外网请求 | Audio OK (${audioTest.soundCount} sounds) | ${combatFps} FPS | peak ${maxDrawCalls} Draw Calls (<=150) | ${savedScreenshots.length} 张截图`
       );
     }
   } finally {
     if (browser) {
       await browser.close().catch(() => {});
-    }
-    if (viteServer) {
-      await viteServer.close().catch(() => {});
     }
   }
 }

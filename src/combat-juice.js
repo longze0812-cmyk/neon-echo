@@ -3,10 +3,13 @@ import { wetShaderUniforms } from './shaders.js';
 import { createLathePart, mergeNormalizedGeometries } from './assets/asset-kit.js';
 
 const MAX_SHELLS = 48;
-const MAX_TRACERS = 16;
-const MAX_SPARKS = 180;
-const MAX_IMPACTS = 16;
-const MAX_SMOKE = 48;
+const MAX_TRACERS = 18;
+const MAX_SPARKS = 260;
+const MAX_IMPACTS = 24;
+const MAX_SMOKE = 72;
+const MAX_ENEMY_BOLTS = 32;
+const MAX_SHOCKWAVES = 14;
+const MAX_DEBRIS = 64;
 
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const UP_VEC = new THREE.Vector3(0, 1, 0);
@@ -315,6 +318,117 @@ function createSmokeMaterial() {
   });
 }
 
+function buildEnemyBoltGeometry() {
+  // 高速发光敌方等离子梭形弹（双交叉发光刃 + 细长流光核，任何视角都醒目锐利）
+  const p1 = new THREE.PlaneGeometry(0.085, 0.78);
+  p1.rotateX(Math.PI * 0.5);
+  const p2 = new THREE.PlaneGeometry(0.085, 0.78);
+  p2.rotateX(Math.PI * 0.5);
+  p2.rotateZ(Math.PI * 0.5);
+  return mergeNormalizedGeometries([p1, p2], false, false);
+}
+
+function createEnemyBoltMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vInstColor;
+      void main() {
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vInstColor = instanceColor;
+        #else
+          vInstColor = vec3(1.0, 0.16, 0.28);
+        #endif
+        vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vInstColor;
+      void main() {
+        float across = abs(vUv.x * 2.0 - 1.0);
+        float along = vUv.y;
+        float core = exp(-across * across * 14.0) * smoothstep(0.0, 0.25, along) * smoothstep(1.0, 0.65, along);
+        float halo = exp(-across * across * 3.0) * smoothstep(0.0, 0.35, along) * smoothstep(1.0, 0.15, along) * 0.65;
+        float alpha = core + halo;
+        if (alpha < 0.015) discard;
+        vec3 col = mix(vInstColor * 2.1, vec3(2.8, 1.85, 1.45), clamp(core * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+      }
+    `,
+  });
+}
+
+function createShockwaveMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vInstColor;
+      void main() {
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vInstColor = instanceColor;
+        #else
+          vInstColor = vec3(1.0, 0.55, 0.15);
+        #endif
+        vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vInstColor;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+
+        // 噪声扰动爆震波纹：告别光滑白圈，呈现真实撕裂电浆冲击锋面！
+        float n = noise(vec2(cos(ang) * 3.8 + 4.0, sin(ang) * 3.8 + 4.0)) * 0.55
+                + noise(vec2(ang * 4.5, r * 12.0)) * 0.45;
+        float rDistort = r + (n - 0.5) * 0.085;
+
+        float razorWave = exp(-pow((rDistort - 0.84) * 26.0, 2.0)) * (0.65 + 0.55 * n);
+        float innerArc = exp(-pow((rDistort - 0.60) * 30.0, 2.0)) * smoothstep(0.32, 0.82, n) * 0.48;
+        float rays = pow(abs(sin(ang * 14.0 + n * 4.0)), 6.0) * smoothstep(0.92, 0.25, r) * smoothstep(0.10, 0.35, r) * 0.34;
+        float fade = clamp(max(vInstColor.r, max(vInstColor.g, vInstColor.b)), 0.0, 1.0);
+        vec3 baseCol = vInstColor / max(0.05, fade);
+
+        float intensity = (razorWave * 1.25 + innerArc + rays) * fade;
+        if (intensity < 0.015) discard;
+        vec3 col = mix(baseCol * 1.75, vec3(2.3, 1.65, 1.15), razorWave * 0.45);
+        gl_FragColor = vec4(col * intensity, clamp(intensity * 0.78, 0.0, 0.88));
+      }
+    `,
+  });
+}
+
 function buildShellGeometry() {
   // 精致写实比例 6.8mm 脉冲弹壳车削外形（长 2.9cm，带底缘抽取槽与瓶口缩颈，近距绝不粗笨出戏）
   const profile = [
@@ -336,20 +450,23 @@ function buildShellGeometry() {
  * 构建阶段 3 全套池化特效与打击感反馈系统
  * 新增总 Draw Calls：枪口焰 2 + 弹壳 1 + 曳光 1 + 火花 1 + 冲击闪光 1 + 轻烟 1 = 7 DC
  */
-export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
+export function createCombatJuiceSystem({ scene, camera, fpsRifle, stage2, audio }) {
   const fxRoot = new THREE.Group();
   fxRoot.name = 'Stage3_CombatVFX';
   scene.add(fxRoot);
 
-  const { fpsRifle, signalJammer, patrolDrone, sentryTurret } = stage2.assets;
+  const rifleAsset = fpsRifle || stage2?.assets?.fpsRifle;
+  const legacyJammer = stage2?.assets?.signalJammer || null;
+  const legacyDrone = stage2?.assets?.patrolDrone || null;
+  const legacyTurret = stage2?.assets?.sentryTurret || null;
 
   // =========================================================================
-  // 1. 枪口立体动态能量焰 + 炽白核心 + 瞬态 PointLight（挂于 fpsRifle.muzzlePoint）
+  // 1. 枪口立体动态能量焰 + 炽白核心 + 瞬态 PointLight（挂于 rifleAsset.muzzlePoint）
   // =========================================================================
   const muzzleFlashGroup = new THREE.Group();
   muzzleFlashGroup.name = 'MuzzleFlashRig';
   muzzleFlashGroup.visible = false;
-  fpsRifle.muzzlePoint.add(muzzleFlashGroup);
+  rifleAsset.muzzlePoint.add(muzzleFlashGroup);
 
   const flashGeo = buildMuzzleFlashGeometry();
   const flashMat = createMuzzleFlashMaterial();
@@ -376,10 +493,10 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
   // 枪口瞬态照明点光（克制照亮枪身拉丝金属与前方湿滑地面，不洗白护木）
   const muzzleLight = new THREE.PointLight(0x46e4ff, 0, 7.2, 1.7);
   muzzleLight.position.set(0.02, 0.095, -0.58);
-  fpsRifle.group.add(muzzleLight);
+  rifleAsset.group.add(muzzleLight);
 
-  // 弹着点瞬态照明点光（照亮被击中目标装甲表面）
-  const impactLight = new THREE.PointLight(0x64ecff, 0, 4.6, 1.9);
+  // 弹着点 & 爆炸共享瞬态照明点光（1 盏灯复用，杜绝多余 PointLight 着色器开销）
+  const impactLight = new THREE.PointLight(0x64ecff, 0, 6.0, 1.85);
   impactLight.position.set(0, -50, 0);
   fxRoot.add(impactLight);
 
@@ -387,6 +504,7 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
   let muzzleFlashDuration = 0.062;
   let muzzleLightIntensity = 0;
   let impactLightIntensity = 0;
+  let impactLightDecay = 24.0;
 
   // 世界空间受击闪白（驱动 shaders.js uHitFlashOrigin，0 额外 DC！）
   let hitFlashTimer = 0;
@@ -557,6 +675,104 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
   smokeMesh.instanceMatrix.needsUpdate = true;
   if (smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
 
+  // =========================================================================
+  // 7. 阶段 4 敌方高速发光能量弹池（InstancedMesh, 32 发）
+  // =========================================================================
+  const enemyBoltGeo = buildEnemyBoltGeometry();
+  const enemyBoltMat = createEnemyBoltMaterial();
+  const enemyBoltMesh = new THREE.InstancedMesh(enemyBoltGeo, enemyBoltMat, MAX_ENEMY_BOLTS);
+  enemyBoltMesh.name = 'EnemyBoltPool';
+  enemyBoltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  enemyBoltMesh.frustumCulled = false;
+  enemyBoltMesh.renderOrder = 9;
+  fxRoot.add(enemyBoltMesh);
+
+  const enemyBolts = Array.from({ length: MAX_ENEMY_BOLTS }, () => ({
+    active: false,
+    pos: new THREE.Vector3(),
+    prevPos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+    damage: 10,
+    age: 0,
+    maxAge: 3.0,
+    color: new THREE.Color(0xff1e3a),
+    sourcePos: new THREE.Vector3(),
+  }));
+  let enemyBoltCursor = 0;
+  for (let i = 0; i < MAX_ENEMY_BOLTS; i += 1) {
+    enemyBoltMesh.setMatrixAt(i, ZERO_MATRIX);
+    enemyBoltMesh.setColorAt(i, new THREE.Color(0xff1e3a));
+  }
+  enemyBoltMesh.instanceMatrix.needsUpdate = true;
+  if (enemyBoltMesh.instanceColor) enemyBoltMesh.instanceColor.needsUpdate = true;
+
+  // =========================================================================
+  // 8. 阶段 4 爆炸冲击波光环池（InstancedMesh, 14 个）
+  // =========================================================================
+  const shockwaveGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  const shockwaveMat = createShockwaveMaterial();
+  const shockwaveMesh = new THREE.InstancedMesh(shockwaveGeo, shockwaveMat, MAX_SHOCKWAVES);
+  shockwaveMesh.name = 'ExplosionShockwavePool';
+  shockwaveMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  shockwaveMesh.frustumCulled = false;
+  shockwaveMesh.renderOrder = 10;
+  fxRoot.add(shockwaveMesh);
+
+  const shockwaves = Array.from({ length: MAX_SHOCKWAVES }, () => ({
+    active: false,
+    pos: new THREE.Vector3(),
+    age: 0,
+    maxAge: 0.45,
+    startRadius: 0.6,
+    endRadius: 6.5,
+    horizontal: false,
+    roll: 0,
+    color: new THREE.Color(0xff8420),
+  }));
+  let shockwaveCursor = 0;
+  for (let i = 0; i < MAX_SHOCKWAVES; i += 1) {
+    shockwaveMesh.setMatrixAt(i, ZERO_MATRIX);
+    shockwaveMesh.setColorAt(i, initColor);
+  }
+  shockwaveMesh.instanceMatrix.needsUpdate = true;
+  if (shockwaveMesh.instanceColor) shockwaveMesh.instanceColor.needsUpdate = true;
+
+  // =========================================================================
+  // 9. 阶段 4 爆炸飞溅焦黑金属残骸池（InstancedMesh, 64 块 — 焦黑冷钢质感，杜绝橘色纸片感！）
+  // =========================================================================
+  const debrisGeo = new THREE.BoxGeometry(0.10, 0.042, 0.16);
+  const debrisMat = new THREE.MeshStandardMaterial({
+    color: 0x1b222c,
+    metalness: 0.92,
+    roughness: 0.28,
+    emissive: new THREE.Color(0x3a1404),
+    emissiveIntensity: 0.18,
+    envMapIntensity: 1.4,
+  });
+  const debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
+  debrisMesh.name = 'ExplosionDebrisPool';
+  debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  debrisMesh.frustumCulled = false;
+  fxRoot.add(debrisMesh);
+
+  const debris = Array.from({ length: MAX_DEBRIS }, () => ({
+    active: false,
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    rot: new THREE.Euler(),
+    angVel: new THREE.Vector3(),
+    scale: new THREE.Vector3(1, 1, 1),
+    age: 0,
+    maxAge: 3.2,
+    floorY: 0.03,
+  }));
+  let debrisCursor = 0;
+  for (let i = 0; i < MAX_DEBRIS; i += 1) {
+    debrisMesh.setMatrixAt(i, ZERO_MATRIX);
+  }
+  debrisMesh.instanceMatrix.needsUpdate = true;
+
   // 复用临时数学对象，避免每帧分配垃圾
   const tmpMat = new THREE.Matrix4();
   const tmpQuat = new THREE.Quaternion();
@@ -569,7 +785,7 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
   const tmpBasisZ = new THREE.Vector3();
 
   let frozen = false;
-  let activeCounts = { shells: 0, tracers: 0, sparks: 0, impacts: 0, smokes: 0 };
+  let activeCounts = { shells: 0, tracers: 0, sparks: 0, impacts: 0, smokes: 0, enemyBolts: 0, shockwaves: 0, debris: 0 };
 
   function triggerMuzzleFlash(intensity = 1.0) {
     muzzleFlashDuration = 0.068;
@@ -698,10 +914,183 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
     imp.color.setHex(kind === 'weakpoint' ? 0x38e8ff : 0xff9a28);
 
     // 弹着点瞬态光照（克制高光，防止洗白目标贴图细节）
-    impactLight.position.copy(hitPoint).addScaledVector(n, 0.26);
-    impactLight.color.setHex(kind === 'weakpoint' ? 0x48e4ff : 0xff9830);
-    impactLightIntensity = kind === 'weakpoint' ? 4.4 : 3.6;
+    if (impactLightIntensity < 6.0) {
+      impactLight.position.copy(hitPoint).addScaledVector(n, 0.26);
+      impactLight.color.setHex(kind === 'weakpoint' ? 0x48e4ff : 0xff9830);
+      impactLight.distance = 5.4;
+      impactLightIntensity = kind === 'weakpoint' ? 4.4 : 3.6;
+      impactLightDecay = 24.0;
+      impactLight.intensity = impactLightIntensity;
+    }
+  }
+
+  function spawnEnemyBolt(origin, dir, opts = {}) {
+    const b = enemyBolts[enemyBoltCursor];
+    enemyBoltCursor = (enemyBoltCursor + 1) % MAX_ENEMY_BOLTS;
+
+    const speed = opts.speed ?? 29.0;
+    b.active = true;
+    b.age = 0;
+    b.maxAge = opts.maxAge ?? 2.8;
+    b.pos.copy(origin);
+    b.prevPos.copy(origin);
+    b.sourcePos.copy(opts.sourcePos || origin);
+    b.dir.copy(dir).normalize();
+    b.vel.copy(b.dir).multiplyScalar(speed);
+    b.damage = opts.damage ?? 10;
+    b.color.setHex(opts.colorHex ?? 0xff1e3a);
+    return b;
+  }
+
+  function spawnShockwave(centerPos, opts = {}) {
+    const sw = shockwaves[shockwaveCursor];
+    shockwaveCursor = (shockwaveCursor + 1) % MAX_SHOCKWAVES;
+
+    sw.active = true;
+    sw.age = 0;
+    sw.maxAge = opts.maxAge ?? 0.44;
+    sw.pos.copy(centerPos);
+    sw.startRadius = opts.startRadius ?? 0.7;
+    sw.endRadius = opts.endRadius ?? 7.2;
+    sw.horizontal = Boolean(opts.horizontal);
+    sw.roll = Math.random() * Math.PI * 2;
+    sw.color.setHex(opts.colorHex ?? 0xff7c18);
+    return sw;
+  }
+
+  /**
+   * 震撼粒子大爆炸（适用于信号干扰塔、巡逻无人机、自动哨戒炮摧毁）
+   */
+  function spawnExplosion(centerPos, opts = {}) {
+    const {
+      isJammer = false,
+      scale = 1.0,
+      silent = false,
+      floorY = 0.03,
+    } = opts;
+
+    const sparkCount = isJammer ? 132 : 64;
+    const palette = isJammer
+      ? [0xff9a1a, 0xff2c82, 0x32f4ff, 0xffd250, 0xff5a12]
+      : [0xff9622, 0xffc84a, 0xff4218, 0x48e8ff];
+
+    // 1. 全向高能火花瀑布爆发（长丝飞溅，强化爆心冲击感）
+    for (let i = 0; i < sparkCount; i += 1) {
+      const p = sparks[sparkCursor];
+      sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
+
+      p.active = true;
+      p.age = 0;
+      p.maxAge = (isJammer ? 0.58 : 0.36) + Math.random() * 0.44;
+      p.pos.copy(centerPos);
+      p.pos.x += (Math.random() - 0.5) * 0.65 * scale;
+      p.pos.y += (Math.random() - 0.35) * 1.1 * scale;
+      p.pos.z += (Math.random() - 0.5) * 0.65 * scale;
+
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = (isJammer ? 9.0 : 5.6) + Math.random() * (isJammer ? 14.0 : 8.8);
+      p.vel.set(
+        Math.sin(phi) * Math.cos(theta) * speed,
+        Math.abs(Math.cos(phi)) * speed * 0.82 + 2.2 * scale,
+        Math.sin(phi) * Math.sin(theta) * speed
+      );
+      p.size = (isJammer ? 2.1 : 1.4) * (0.72 + Math.random() * 0.92);
+      p.color.setHex(palette[i % palette.length]);
+    }
+
+    // 2. 双层噪声扰动冲击波光环（水平扩散波 + 倾斜电浆爆震锋面）
+    spawnShockwave(centerPos, {
+      startRadius: 1.0 * scale,
+      endRadius: (isJammer ? 12.2 : 6.2) * scale,
+      maxAge: isJammer ? 0.52 : 0.36,
+      horizontal: true,
+      colorHex: isJammer ? 0xff7618 : 0xff9228,
+    });
+    spawnShockwave(centerPos, {
+      startRadius: 0.7 * scale,
+      endRadius: (isJammer ? 8.0 : 4.4) * scale,
+      maxAge: isJammer ? 0.42 : 0.30,
+      horizontal: false,
+      colorHex: isJammer ? 0x2ceeff : 0xff4268,
+    });
+
+    // 3. 炽亮爆心十字星芒
+    for (let k = 0; k < (isJammer ? 3 : 2); k += 1) {
+      const imp = impacts[impactCursor];
+      impactCursor = (impactCursor + 1) % MAX_IMPACTS;
+      imp.active = true;
+      imp.age = 0;
+      imp.maxAge = isJammer ? 0.32 : 0.22;
+      imp.pos.copy(centerPos);
+      imp.pos.y += k * 0.45 * scale;
+      imp.roll = Math.random() * Math.PI;
+      imp.baseScale = (isJammer ? 5.2 : 2.9) * scale * (1 - k * 0.18);
+      imp.color.setHex(k === 0 ? 0xff9e32 : k === 1 ? 0xff2878 : 0x48f2ff);
+    }
+
+    // 4. 滚滚炙热火烟与残烟云团
+    const smokeCount = isJammer ? 14 : 8;
+    for (let i = 0; i < smokeCount; i += 1) {
+      const m = smokes[smokeCursor];
+      smokeCursor = (smokeCursor + 1) % MAX_SMOKE;
+      m.active = true;
+      m.age = 0;
+      m.maxAge = (isJammer ? 1.8 : 1.3) + Math.random() * 0.8;
+      m.pos.copy(centerPos);
+      m.pos.x += (Math.random() - 0.5) * 1.4 * scale;
+      m.pos.y += (Math.random() - 0.2) * 1.4 * scale;
+      m.pos.z += (Math.random() - 0.5) * 1.4 * scale;
+      m.vel.set(
+        (Math.random() - 0.5) * 2.2 * scale,
+        1.1 + Math.random() * 2.0 * scale,
+        (Math.random() - 0.5) * 2.2 * scale
+      );
+      m.startScale = (isJammer ? 1.4 : 0.85) * scale;
+      m.endScale = (isJammer ? 5.8 : 3.4) * scale;
+      m.roll = Math.random() * Math.PI * 2;
+      m.rollSpeed = (Math.random() - 0.5) * 1.8;
+      m.tint.setHex(i % 3 === 0 ? 0xff842c : i % 3 === 1 ? 0x627c92 : 0x48a8c8);
+    }
+
+    // 5. 四溅金属残骸
+    const debrisCount = isJammer ? 24 : 14;
+    for (let i = 0; i < debrisCount; i += 1) {
+      const d = debris[debrisCursor];
+      debrisCursor = (debrisCursor + 1) % MAX_DEBRIS;
+      d.active = true;
+      d.age = 0;
+      d.maxAge = 2.4 + Math.random() * 1.4;
+      d.floorY = floorY;
+      d.pos.copy(centerPos);
+      d.pos.x += (Math.random() - 0.5) * 0.7;
+      d.pos.y += (Math.random() - 0.2) * 0.9;
+      d.pos.z += (Math.random() - 0.5) * 0.7;
+
+      const ang = Math.random() * Math.PI * 2;
+      const horiz = (2.8 + Math.random() * 6.8) * scale;
+      d.vel.set(Math.cos(ang) * horiz, (4.2 + Math.random() * 6.5) * scale, Math.sin(ang) * horiz);
+      d.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      d.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
+      d.scale.set(
+        (0.7 + Math.random() * 1.1) * scale,
+        (0.6 + Math.random() * 0.9) * scale,
+        (0.7 + Math.random() * 1.2) * scale
+      );
+    }
+
+    // 6. 瞬态爆炸强光 + 屏幕剧震 + 爆炸音效
+    impactLight.position.copy(centerPos).add(new THREE.Vector3(0, 0.8, 0));
+    impactLight.color.setHex(isJammer ? 0xff7824 : 0xff9230);
+    impactLight.distance = isJammer ? 28.0 : 14.0;
+    impactLightIntensity = isJammer ? 42.0 : 18.0;
+    impactLightDecay = isJammer ? 4.2 : 8.0;
     impactLight.intensity = impactLightIntensity;
+
+    addScreenShake(isJammer ? 0.044 : 0.022);
+    if (!silent) {
+      audio?.playExplosion?.(isJammer ? 1.45 : 0.92);
+    }
   }
 
   function spawnSmoke(worldPos, count = 2, opts = {}) {
@@ -731,27 +1120,38 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
   }
 
   /**
-   * 触发目标受击闪白（零额外 Draw Call）+ 机械微幅受击震颤
+   * 触发目标受击闪白（零额外 Draw Call）+ 机械微幅受击震颤（兼容单实例与多实例战斗实体）
    */
-  function triggerTargetHitFeedback(targetId, hitPoint, isWeakpoint = false) {
+  function triggerTargetHitFeedback(targetOrId, hitPoint, isWeakpoint = false) {
     hitFlashMaxTime = isWeakpoint ? 0.165 : 0.125;
     hitFlashTimer = hitFlashMaxTime;
 
+    const isObj = targetOrId && typeof targetOrId === 'object';
+    const type = isObj ? targetOrId.type : targetOrId;
     wetShaderUniforms.uHitFlashOrigin.value.set(hitPoint.x, hitPoint.y, hitPoint.z, 0.72);
-    wetShaderUniforms.uHitFlashRadius.value = targetId === 'jammer' ? 0.88 : targetId === 'drone' ? 0.56 : 0.72;
+    wetShaderUniforms.uHitFlashRadius.value = type === 'jammer' ? 0.92 : type === 'drone' ? 0.58 : 0.74;
     wetShaderUniforms.uHitFlashColor.value.setHex(isWeakpoint ? 0x5ce4ff : 0xffb25a);
 
-    if (targetId === 'jammer') {
-      signalJammer.triggerHitFlash(isWeakpoint ? 1.0 : 0.65);
-    } else if (targetId === 'drone') {
-      patrolDrone.triggerHitImpulse(isWeakpoint ? 1.15 : 0.85);
-    } else if (targetId === 'turret') {
-      sentryTurret.triggerHitImpulse(isWeakpoint ? 1.1 : 0.75);
+    if (isObj) {
+      if (targetOrId.asset?.triggerHitFlash) {
+        targetOrId.asset.triggerHitFlash(isWeakpoint ? 1.0 : 0.65);
+      } else if (targetOrId.asset?.triggerHitImpulse) {
+        targetOrId.asset.triggerHitImpulse(isWeakpoint ? 1.15 : 0.85);
+      }
+      return;
+    }
+
+    if (type === 'jammer') {
+      legacyJammer?.triggerHitFlash(isWeakpoint ? 1.0 : 0.65);
+    } else if (type === 'drone') {
+      legacyDrone?.triggerHitImpulse(isWeakpoint ? 1.15 : 0.85);
+    } else if (type === 'turret') {
+      legacyTurret?.triggerHitImpulse(isWeakpoint ? 1.1 : 0.75);
     }
   }
 
   function addScreenShake(amount = 0.012) {
-    shakeIntensity = Math.min(0.036, Math.max(shakeIntensity, amount));
+    shakeIntensity = Math.min(0.052, Math.max(shakeIntensity, amount));
   }
 
   function getScreenShakeOffset() {
@@ -768,7 +1168,7 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
     impactLight.intensity = 0;
     hitFlashTimer = 0;
     wetShaderUniforms.uHitFlashOrigin.value.set(0, -100, 0, 0);
-    signalJammer.setHitFlashImmediate(0);
+    legacyJammer?.setHitFlashImmediate(0);
     shakeIntensity = 0;
     shakeOffset.set(0, 0, 0);
 
@@ -801,6 +1201,29 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
       smokeMesh.setMatrixAt(i, ZERO_MATRIX);
     }
     smokeMesh.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < MAX_ENEMY_BOLTS; i += 1) {
+      enemyBolts[i].active = false;
+      enemyBoltMesh.setMatrixAt(i, ZERO_MATRIX);
+    }
+    enemyBoltMesh.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < MAX_SHOCKWAVES; i += 1) {
+      shockwaves[i].active = false;
+      shockwaveMesh.setMatrixAt(i, ZERO_MATRIX);
+    }
+    shockwaveMesh.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < MAX_DEBRIS; i += 1) {
+      debris[i].active = false;
+      debrisMesh.setMatrixAt(i, ZERO_MATRIX);
+    }
+    debrisMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  let enemyBoltCollisionCb = null;
+  function setEnemyBoltHandler(cb) {
+    enemyBoltCollisionCb = cb;
   }
 
   function setFrozen(flag) {
@@ -822,9 +1245,9 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
       muzzleLight.intensity = 0;
     }
 
-    // 2. 弹着点点光 & 受击闪白衰减
+    // 2. 弹着点/爆炸点光 & 受击闪白衰减
     if (impactLightIntensity > 0.05) {
-      impactLightIntensity *= Math.exp(-dt * 24.0);
+      impactLightIntensity *= Math.exp(-dt * impactLightDecay);
       impactLight.intensity = impactLightIntensity;
     } else if (impactLight.intensity > 0) {
       impactLight.intensity = 0;
@@ -1068,12 +1491,140 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
       if (smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
     }
 
+    // 9. 敌方高速发光能量弹更新与命中检测
+    let activeEnemyBolts = 0;
+    let boltsDirty = false;
+    for (let i = 0; i < MAX_ENEMY_BOLTS; i += 1) {
+      const b = enemyBolts[i];
+      if (!b.active) continue;
+
+      b.age += dt;
+      if (b.age >= b.maxAge) {
+        b.active = false;
+        enemyBoltMesh.setMatrixAt(i, ZERO_MATRIX);
+        boltsDirty = true;
+        continue;
+      }
+
+      b.prevPos.copy(b.pos);
+      b.pos.addScaledVector(b.vel, dt);
+
+      if (enemyBoltCollisionCb) {
+        const hitRes = enemyBoltCollisionCb(b);
+        if (hitRes?.hit) {
+          b.active = false;
+          enemyBoltMesh.setMatrixAt(i, ZERO_MATRIX);
+          boltsDirty = true;
+          if (hitRes.kind === 'solid' && hitRes.point && hitRes.normal) {
+            spawnImpactSparks(hitRes.point, hitRes.normal, 'env', 10);
+          }
+          continue;
+        }
+      }
+
+      tmpQuat.setFromUnitVectors(FWD_Z, b.dir);
+      tmpScale.set(1.0, 1.0, 1.35);
+      tmpMat.compose(b.pos, tmpQuat, tmpScale);
+      enemyBoltMesh.setMatrixAt(i, tmpMat);
+      enemyBoltMesh.setColorAt(i, b.color);
+      boltsDirty = true;
+      activeEnemyBolts += 1;
+    }
+    if (boltsDirty) {
+      enemyBoltMesh.instanceMatrix.needsUpdate = true;
+      if (enemyBoltMesh.instanceColor) enemyBoltMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 10. 爆炸冲击波光环更新
+    let activeShockwaves = 0;
+    let swDirty = false;
+    const horizQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI * 0.5);
+    for (let i = 0; i < MAX_SHOCKWAVES; i += 1) {
+      const sw = shockwaves[i];
+      if (!sw.active) continue;
+
+      sw.age += dt;
+      if (sw.age >= sw.maxAge) {
+        sw.active = false;
+        shockwaveMesh.setMatrixAt(i, ZERO_MATRIX);
+        swDirty = true;
+        continue;
+      }
+
+      const u = sw.age / sw.maxAge;
+      const easeOut = 1 - (1 - u) * (1 - u);
+      const radius = THREE.MathUtils.lerp(sw.startRadius, sw.endRadius, easeOut);
+      const fade = Math.max(0.01, (1.0 - u) * (1.0 - u * 0.3));
+
+      if (sw.horizontal) {
+        tmpQuat.copy(horizQuat);
+        tmpPos.set(sw.pos.x, Math.max(0.08, sw.pos.y), sw.pos.z);
+      } else {
+        tmpQuat.copy(camera.quaternion);
+        tmpQuat.multiply(new THREE.Quaternion().setFromAxisAngle(FWD_Z, sw.roll + u * 0.8));
+        tmpPos.copy(sw.pos);
+      }
+      tmpScale.setScalar(radius);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      shockwaveMesh.setMatrixAt(i, tmpMat);
+      tmpColor.copy(sw.color).multiplyScalar(fade);
+      shockwaveMesh.setColorAt(i, tmpColor);
+      swDirty = true;
+      activeShockwaves += 1;
+    }
+    if (swDirty) {
+      shockwaveMesh.instanceMatrix.needsUpdate = true;
+      if (shockwaveMesh.instanceColor) shockwaveMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 11. 爆炸飞溅金属残骸更新
+    let activeDebris = 0;
+    let debrisDirty = false;
+    for (let i = 0; i < MAX_DEBRIS; i += 1) {
+      const d = debris[i];
+      if (!d.active) continue;
+
+      d.age += dt;
+      if (d.age >= d.maxAge) {
+        d.active = false;
+        debrisMesh.setMatrixAt(i, ZERO_MATRIX);
+        debrisDirty = true;
+        continue;
+      }
+
+      d.vel.y -= 12.5 * dt;
+      d.pos.addScaledVector(d.vel, dt);
+      d.rot.x += d.angVel.x * dt;
+      d.rot.y += d.angVel.y * dt;
+      d.rot.z += d.angVel.z * dt;
+
+      if (d.pos.y <= d.floorY) {
+        d.pos.y = d.floorY;
+        d.vel.y = Math.abs(d.vel.y) * 0.34;
+        d.vel.x *= 0.65;
+        d.vel.z *= 0.65;
+        d.angVel.multiplyScalar(0.6);
+      }
+
+      const fade = d.age > d.maxAge - 0.6 ? Math.max(0, (d.maxAge - d.age) / 0.6) : 1.0;
+      tmpQuat.setFromEuler(d.rot);
+      tmpScale.copy(d.scale).multiplyScalar(fade);
+      tmpMat.compose(d.pos, tmpQuat, tmpScale);
+      debrisMesh.setMatrixAt(i, tmpMat);
+      debrisDirty = true;
+      activeDebris += 1;
+    }
+    if (debrisDirty) debrisMesh.instanceMatrix.needsUpdate = true;
+
     activeCounts = {
       shells: activeShells,
       tracers: activeTracers,
       sparks: activeSparks,
       impacts: activeImpacts,
       smokes: activeSmokes,
+      enemyBolts: activeEnemyBolts,
+      shockwaves: activeShockwaves,
+      debris: activeDebris,
     };
   }
 
@@ -1089,6 +1640,10 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
     spawnTracer,
     spawnImpactSparks,
     spawnSmoke,
+    spawnEnemyBolt,
+    spawnShockwave,
+    spawnExplosion,
+    setEnemyBoltHandler,
     triggerTargetHitFeedback,
     addScreenShake,
     getScreenShakeOffset,
@@ -1123,6 +1678,12 @@ export function createCombatJuiceSystem({ scene, camera, stage2, audio }) {
       impactMat.dispose();
       smokeGeo.dispose();
       smokeMat.dispose();
+      enemyBoltGeo.dispose();
+      enemyBoltMat.dispose();
+      shockwaveGeo.dispose();
+      shockwaveMat.dispose();
+      debrisGeo.dispose();
+      debrisMat.dispose();
     },
   };
 }

@@ -31,17 +31,16 @@ export function initDebugInterface(context) {
 
     startGame() {
       context.hideLoadingScreen?.();
-      context.applyCameraPreset(context.defaultPresetIndex ?? 0);
-      return true;
+      return context.startMission?.({ lockPointer: false }) ?? true;
     },
 
     showTestBench() {
       context.hideLoadingScreen?.();
-      return context.applyCameraPreset(2);
+      return context.applyCameraPreset?.(2) ?? false;
     },
 
     getCameraPresets() {
-      return context.getCameraPresets().map((p) => ({
+      return (context.getCameraPresets?.() || []).map((p) => ({
         index: p.index,
         id: p.id,
         stage: p.stage || 1,
@@ -53,39 +52,39 @@ export function initDebugInterface(context) {
     },
 
     applyCameraPreset(indexOrId) {
-      return context.applyCameraPreset(indexOrId);
+      return context.applyCameraPreset?.(indexOrId) ?? false;
     },
 
     getMetrics() {
-      return context.getMetrics();
+      return context.getMetrics?.() ?? {};
     },
 
     setQuality(tier) {
-      return context.setQuality(tier);
+      return context.setQuality?.(tier);
     },
 
-    setUiVisible(visible) {
-      context.setUiVisible?.(Boolean(visible));
-      return Boolean(visible);
+    setDevBarVisible(visible) {
+      return context.setDevBarVisible?.(Boolean(visible)) ?? false;
     },
 
     // =========================================================================
-    // 阶段 3 确定性打击感展示 & Web Audio 音效自检接口
+    // 阶段 4 实战循环 & 确定性 5 场景验收接口
     // =========================================================================
-    getStage3Shots() {
-      return context.getStage3Shots?.() || [];
+    getStage4Shots() {
+      return context.getStage4Shots?.() || [];
     },
 
-    applyStage3Shot(slotIndex) {
-      return context.applyStage3Shot?.(slotIndex) ?? null;
+    applyStage4Shot(slotIndex) {
+      return context.applyStage4Shot?.(slotIndex) ?? null;
+    },
+
+    enterBriefing() {
+      context.enterBriefing?.();
+      return true;
     },
 
     triggerFire() {
       return context.triggerFire?.() ?? false;
-    },
-
-    triggerBurst(count = 5) {
-      return context.triggerBurst?.(count) ?? false;
     },
 
     triggerReload() {
@@ -96,10 +95,6 @@ export function initDebugInterface(context) {
       return context.setMuted?.(Boolean(muted)) ?? false;
     },
 
-    setDroneWarningCharge(level) {
-      return context.setDroneWarningCharge?.(Number(level) || 0) ?? false;
-    },
-
     async testAudioEngine() {
       if (!context.testAudioEngine) {
         return { ok: false, error: 'audio engine not mounted' };
@@ -107,8 +102,8 @@ export function initDebugInterface(context) {
       return context.testAudioEngine();
     },
 
-    getCombatState() {
-      return context.getCombatState?.() ?? null;
+    getGameState() {
+      return context.getGameState?.() ?? null;
     },
   };
 
