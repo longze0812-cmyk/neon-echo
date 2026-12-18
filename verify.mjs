@@ -55,7 +55,7 @@ async function measureFps(page, durationMs = 1200) {
 function prepareScreenshotsDir() {
   fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
   for (const file of fs.readdirSync(SCREENSHOTS_DIR)) {
-    if (file.endsWith('.png')) {
+    if (file.startsWith('stage2-') && file.endsWith('.png')) {
       fs.unlinkSync(path.join(SCREENSHOTS_DIR, file));
     }
   }
@@ -135,31 +135,34 @@ async function main() {
       };
     });
 
-    // 调用 startGame() 并等待帧率与着色器稳定
+    // 强制锁定 HIGH 画质并调用 startGame() 等待帧率与着色器稳定
     await page.evaluate(() => {
+      window.__DEBUG__.setQuality('high');
       window.__DEBUG__.startGame();
     });
-    await waitFrames(page, 12);
+    await waitFrames(page, 14);
 
     const measuredFps = await measureFps(page, 1200);
 
-    // 4. 依次遍历 5 个固定机位截图至 screenshots/preset-0.png ~ preset-4.png
+    // 4. 依次遍历 5 个阶段 2 英雄资产验收机位（s2-0 ~ s2-4），截图保存至 screenshots/stage2-0.png ~ stage2-4.png
     prepareScreenshotsDir();
     const presets = await page.evaluate(() => window.__DEBUG__.getCameraPresets());
-    const presetCount = Math.max(5, Math.min(presets.length, 5));
+    const stage2Presets = presets.filter((p) => p.stage === 2 || String(p.id || '').startsWith('s2-'));
+    const targetPresets = stage2Presets.length >= 5 ? stage2Presets.slice(0, 5) : presets.slice(-5);
 
     const presetMetrics = [];
-    for (let i = 0; i < presetCount; i += 1) {
+    for (let i = 0; i < targetPresets.length; i += 1) {
+      const p = targetPresets[i];
       await page.evaluate((idx) => {
         window.__DEBUG__.applyCameraPreset(idx);
-      }, i);
-      await waitFrames(page, 8);
-      await page.waitForTimeout(120);
+      }, p.index);
+      await waitFrames(page, 10);
+      await page.waitForTimeout(140);
 
       const m = await page.evaluate(() => window.__DEBUG__.getMetrics());
-      presetMetrics.push({ preset: i, name: presets[i]?.name || `preset-${i}`, ...m });
+      presetMetrics.push({ slot: `stage2-${i}`, presetIndex: p.index, id: p.id, name: p.name, ...m });
 
-      const outPath = path.join(SCREENSHOTS_DIR, `preset-${i}.png`);
+      const outPath = path.join(SCREENSHOTS_DIR, `stage2-${i}.png`);
       await page.screenshot({ path: outPath });
       savedScreenshots.push(path.relative(process.cwd(), outPath).replace(/\\/g, '/'));
     }
@@ -167,10 +170,17 @@ async function main() {
     // 额外校验 showTestBench() 接口可用
     const testBenchOk = await page.evaluate(() => Boolean(window.__DEBUG__.showTestBench()));
 
-    // 汇总最大 Draw Calls 与代表性渲染指标
+    // 切回 S2-0 并汇总最大 Draw Calls 与代表性渲染指标
+    await page.evaluate((idx) => {
+      window.__DEBUG__.applyCameraPreset(idx);
+    }, targetPresets[0].index);
+    await waitFrames(page, 6);
+
     const maxDrawCalls = Math.max(...presetMetrics.map((m) => m.drawCalls || 0));
+    const maxTriangles = Math.max(...presetMetrics.map((m) => m.triangles || 0));
     const finalMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
     const report = {
+      stage: 2,
       url: targetUrl,
       viewport: VIEWPORT,
       webgl: webglInfo,
@@ -180,6 +190,7 @@ async function main() {
       drawCalls: finalMetrics.drawCalls,
       maxDrawCalls,
       triangles: finalMetrics.triangles,
+      maxTriangles,
       textures: finalMetrics.textures,
       geometries: finalMetrics.geometries,
       quality: finalMetrics.quality,

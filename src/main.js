@@ -8,6 +8,7 @@ import {
   saveQuality,
 } from './postprocessing.js';
 import { createStage1Scene } from './stage1-scene.js';
+import { attachStage2Showcase } from './stage2-showcase.js';
 import { initDebugInterface } from './debug.js';
 
 const appEl = document.getElementById('app');
@@ -41,14 +42,14 @@ renderer.toneMappingExposure = 1.12;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 appEl.appendChild(renderer.domElement);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 400);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 400);
 camera.position.set(3.6, 2.2, 3.4);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.maxDistance = 36;
-controls.minDistance = 1.2;
+controls.minDistance = 0.45;
 controls.maxPolarAngle = Math.PI * 0.495;
 
 // 帧率统计
@@ -59,6 +60,7 @@ let lastRenderCalls = 0;
 let lastRenderTriangles = 0;
 
 let stage1 = null;
+let stage2 = null;
 let postfx = null;
 let elapsed = 0;
 let lastTick = performance.now();
@@ -104,12 +106,28 @@ function applyQuality(tier) {
   return currentQuality;
 }
 
-function applyCameraPreset(index) {
-  if (!stage1) return false;
-  const presets = stage1.cameraPresets;
-  const safeIndex = Math.max(0, Math.min(presets.length - 1, Number(index) || 0));
+function getAllPresets() {
+  if (stage2) return stage2.allPresets;
+  if (stage1) return stage1.cameraPresets;
+  return [];
+}
+
+function applyCameraPreset(indexOrId) {
+  const presets = getAllPresets();
+  if (!presets.length) return false;
+
+  let safeIndex = 0;
+  if (typeof indexOrId === 'string') {
+    const found = presets.findIndex((p) => p.id === indexOrId);
+    safeIndex = found >= 0 ? found : Math.max(0, Math.min(presets.length - 1, Number(indexOrId) || 0));
+  } else {
+    safeIndex = Math.max(0, Math.min(presets.length - 1, Number(indexOrId) || 0));
+  }
+
   const preset = presets[safeIndex];
   activePresetIndex = safeIndex;
+
+  stage2?.configureRigForPreset(preset);
 
   camera.fov = preset.fov || 50;
   camera.position.set(...preset.position);
@@ -144,8 +162,9 @@ function getMetrics() {
 
 // 提前注册 window.__DEBUG__，便于 verify.mjs 从页面加载伊始即监听 waitForReady()
 const debugApi = initDebugInterface({
+  defaultPresetIndex: 5,
   hideLoadingScreen,
-  getCameraPresets: () => (stage1 ? stage1.cameraPresets : []),
+  getCameraPresets: getAllPresets,
   applyCameraPreset,
   getMetrics,
   setQuality: applyQuality,
@@ -163,7 +182,7 @@ hudHideBtn?.addEventListener('click', () => setUiVisible(false));
 hudRestoreBtn?.addEventListener('click', () => setUiVisible(true));
 window.addEventListener('keydown', (e) => {
   if (e.key === 'h' || e.key === 'H') setUiVisible(!uiVisible);
-  if (e.key >= '0' && e.key <= '4') applyCameraPreset(Number(e.key));
+  if (e.key >= '0' && e.key <= '9') applyCameraPreset(Number(e.key));
 });
 
 window.addEventListener('resize', () => {
@@ -182,15 +201,18 @@ async function bootstrap() {
 
   const bakedAssets = await bakePBRTexturesAsync(renderer, updateProgressUI);
   stage1 = createStage1Scene(bakedAssets, currentQuality);
+  stage2 = attachStage2Showcase(stage1, camera, bakedAssets);
   postfx = createPostProcessing(renderer, stage1.scene, camera, currentQuality);
 
-  // 预热编译全部主场景着色器与所有 5 机位可见贴图，避免切机位时发生首帧上传掉帧
-  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & WET SHADERS...');
+  // 预热编译全部主场景着色器与 S1/S2 英雄资产贴图，避免切机位时首帧上传掉帧
+  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & HERO ASSET SHADERS...');
+  stage2.configureRigForPreset(stage2.allPresets[5]);
   renderer.compile(stage1.scene, camera);
   stage1.update(0.016, 1.5);
+  stage2.update(0.016, 1.5);
   applyCameraPreset(2);
-  applyCameraPreset(4);
-  applyCameraPreset(0);
+  applyCameraPreset(9);
+  applyCameraPreset(5);
 
   hideLoadingScreen();
   debugApi.markReady();
@@ -208,6 +230,7 @@ function animate(now) {
 
   controls.update();
   stage1.update(dt, elapsed);
+  stage2?.update(dt, elapsed);
 
   // EffectComposer 内含多个后处理 Pass，我们统计主场景 RenderPass 的真实几何 Draw Calls
   const infoBefore = renderer.info;

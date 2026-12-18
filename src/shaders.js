@@ -22,14 +22,16 @@ export function applyWetSurfaceShader(material, options = {}) {
     neonReflectStrength = 0.0,
     splashHeight = 0.45,
     frostedGlass = false,
+    useVertexPbrProps = false,
   } = options;
 
   const key = [
-    'wet_v2',
+    'wet_v3',
     puddleStrength > 0.001 ? 'P' : 'p',
     neonReflectStrength > 0.001 ? 'R' : 'r',
     rainStreakStrength > 0.001 ? 'S' : 's',
     frostedGlass ? 'G' : 'g',
+    useVertexPbrProps ? 'V' : 'v',
   ].join('_');
 
   material.customProgramCacheKey = () => key;
@@ -46,17 +48,23 @@ export function applyWetSurfaceShader(material, options = {}) {
     shader.uniforms.uSplashHeight = { value: splashHeight };
     shader.uniforms.uFrostedGlass = { value: frostedGlass ? 1.0 : 0.0 };
 
+    const vertPropsDecl = useVertexPbrProps
+      ? `attribute vec4 aMatProps;\nvarying vec4 vMatProps;\n`
+      : '';
+    const vertPropsAssign = useVertexPbrProps ? `vMatProps = aMatProps;\n` : '';
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vWetWorldPos;
         varying vec3 vWetWorldNormal;
-        `
+        ${vertPropsDecl}`
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
+        ${vertPropsAssign}
         vec4 wetWp = vec4( transformed, 1.0 );
         vec3 wetWn = objectNormal;
         #ifdef USE_BATCHING
@@ -245,11 +253,41 @@ export function applyWetSurfaceShader(material, options = {}) {
       }
     `;
 
+    const fragPropsDecl = useVertexPbrProps ? `varying vec4 vMatProps;\n` : '';
+    const fragMapOverride = useVertexPbrProps
+      ? `
+        if ( vMatProps.w > 0.5 ) {
+          // 程序化黑黄工业斜纹警示带（共享同一 PBR Draw Call，保留完整法线与湿滑高光）
+          float diag = fract( ( vMapUv.x + vMapUv.y ) * 2.4 );
+          float stripe = smoothstep( 0.46, 0.50, diag ) - smoothstep( 0.96, 1.0, diag );
+          vec3 hazBlack = vec3( 0.020, 0.024, 0.030 );
+          vec3 hazAmber = vec3( 0.72, 0.31, 0.02 );
+          float scuff = smoothstep( 0.62, 0.90, wetNoise( vMapUv * 18.0 ) );
+          vec3 hazCol = mix( hazBlack, hazAmber, stripe );
+          hazCol = mix( hazCol, hazBlack * 1.4, scuff * 0.25 );
+          diffuseColor.rgb = hazCol;
+        }
+        if ( vMatProps.z > 0.5 ) {
+          diffuseColor.rgb = vec3( 0.0 );
+        }
+      `
+      : '';
+    const fragRoughApply = useVertexPbrProps ? `roughnessFactor *= vMatProps.y;\n` : '';
+    const fragMetalApply = useVertexPbrProps ? `metalnessFactor *= vMatProps.x;\n` : '';
+    const fragEmissiveApply = useVertexPbrProps
+      ? `
+        if ( vMatProps.z > 0.5 ) {
+          totalEmissiveRadiance += vColor.rgb;
+        }
+      `
+      : '';
+
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${wetFunctionsGLSL}`)
+      .replace('#include <common>', `#include <common>\n${fragPropsDecl}${wetFunctionsGLSL}`)
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        ${fragMapOverride}
         vec3 wetWorldN = normalize( vWetWorldNormal );
         float wetUpMask = smoothstep( 0.42, 0.85, wetWorldN.y );
         float wetSideMask = 1.0 - wetUpMask;
@@ -280,8 +318,14 @@ export function applyWetSurfaceShader(material, options = {}) {
         `
       )
       .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        ${fragEmissiveApply}`
+      )
+      .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+        ${fragRoughApply}
         float wetRoughDrop = mix( roughnessFactor, roughnessFactor * 0.56, clamp( uWetness * 0.75 + splashWet * 0.5, 0.0, 1.0 ) );
         wetRoughDrop = mix( wetRoughDrop, 0.16, wetStreaks * 0.70 );
         // 远景略微抬高最小粗糙度以彻底抑制高光像素闪烁噪点
@@ -293,6 +337,11 @@ export function applyWetSurfaceShader(material, options = {}) {
         }
         roughnessFactor = clamp( roughnessFactor, 0.045, 0.96 );
         `
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        ${fragMetalApply}`
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -530,7 +579,7 @@ export function createRainStreakMaterial() {
 /**
  * 天台排风蒸汽与雨雾层次薄片着色器
  */
-export function createSteamPlumeMaterial(colorHex = 0x5ea8cc, opacity = 0.16) {
+export function createSteamPlumeMaterial(colorHex = 0x5ea8cc, opacity = 0.16, useVertexTint = false) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -541,9 +590,11 @@ export function createSteamPlumeMaterial(colorHex = 0x5ea8cc, opacity = 0.16) {
       uOpacity: { value: opacity },
     },
     vertexShader: /* glsl */ `
+      ${useVertexTint ? 'attribute vec4 aPlumeTint;\nvarying vec4 vPlumeTint;' : ''}
       varying vec2 vUv;
       void main() {
         vUv = uv;
+        ${useVertexTint ? 'vPlumeTint = aPlumeTint;' : ''}
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -551,6 +602,7 @@ export function createSteamPlumeMaterial(colorHex = 0x5ea8cc, opacity = 0.16) {
       uniform float uTime;
       uniform vec3 uColor;
       uniform float uOpacity;
+      ${useVertexTint ? 'varying vec4 vPlumeTint;' : ''}
       varying vec2 vUv;
 
       float hash(vec2 p) {
@@ -574,9 +626,11 @@ export function createSteamPlumeMaterial(colorHex = 0x5ea8cc, opacity = 0.16) {
         float n2 = noise(vUv * 9.0 + vec2(uTime * 0.12, -uTime * 0.62));
         float wisp = smoothstep(0.24, 0.85, n1 * 0.65 + n2 * 0.35);
         float bottomFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
-        float alpha = radial * wisp * bottomFade * uOpacity;
+        vec3 baseCol = ${useVertexTint ? 'vPlumeTint.rgb' : 'uColor'};
+        float baseOp = ${useVertexTint ? 'vPlumeTint.a' : 'uOpacity'};
+        float alpha = radial * wisp * bottomFade * baseOp;
         if (alpha < 0.003) discard;
-        gl_FragColor = vec4(uColor, alpha);
+        gl_FragColor = vec4(baseCol, alpha);
       }
     `,
   });

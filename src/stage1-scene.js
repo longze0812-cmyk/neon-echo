@@ -362,37 +362,26 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, postTransforms, { castShadow: false }));
   scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matBrushedSteel, railTransforms, { castShadow: false }));
 
-  // 左侧机械机房与高压变电间（瓦楞板墙面 + 拉丝钢顶板）
-  const penthouseMain = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(4.8, 4.2, 8.6), 2.5, 1.6), matCorrugated);
-  penthouseMain.position.set(-10.4, 2.1, -4.6);
-  penthouseMain.castShadow = true;
-  penthouseMain.receiveShadow = true;
-  scene.add(penthouseMain);
+  // 左侧机械机房、高压变电间与右侧值班雨棚（按相同材质合批为 2 个静态网格，视觉 100% 一致，立省 6 Draw Calls）
+  const gPenthouseMain = scaleUV(new THREE.BoxGeometry(4.8, 4.2, 8.6), 2.5, 1.6);
+  gPenthouseMain.translate(-10.4, 2.1, -4.6);
+  const gKioskRoof = scaleUV(new THREE.BoxGeometry(3.9, 0.28, 5.4), 1.8, 2.2);
+  gKioskRoof.translate(10.6, 3.14, 0.6);
+  const corrugatedBuildings = new THREE.Mesh(mergeParts([gPenthouseMain, gKioskRoof]), matCorrugated);
+  corrugatedBuildings.castShadow = true;
+  corrugatedBuildings.receiveShadow = true;
+  scene.add(corrugatedBuildings);
 
-  const penthouseRoof = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(5.2, 0.32, 9.0), 2.0, 3.0), matBrushedSteel);
-  penthouseRoof.position.set(-10.4, 4.36, -4.6);
-  penthouseRoof.castShadow = true;
-  penthouseRoof.receiveShadow = true;
-  scene.add(penthouseRoof);
-
-  const northBulkhead = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(4.4, 5.4, 3.6), 2.0, 2.2), matBrushedSteel);
-  northBulkhead.position.set(-9.4, 2.7, -10.8);
-  northBulkhead.castShadow = true;
-  northBulkhead.receiveShadow = true;
-  scene.add(northBulkhead);
-
-  // 右侧值班雨棚与磨砂雨滴半透观察窗亭
-  const kioskBase = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(3.4, 1.05, 4.8), 1.6, 1.0), matBrushedSteel);
-  kioskBase.position.set(10.6, 0.525, 0.6);
-  kioskBase.castShadow = true;
-  kioskBase.receiveShadow = true;
-  scene.add(kioskBase);
-
-  const kioskRoof = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(3.9, 0.28, 5.4), 1.8, 2.2), matCorrugated);
-  kioskRoof.position.set(10.6, 3.14, 0.6);
-  kioskRoof.castShadow = true;
-  kioskRoof.receiveShadow = true;
-  scene.add(kioskRoof);
+  const gPenthouseRoof = scaleUV(new THREE.BoxGeometry(5.2, 0.32, 9.0), 2.0, 3.0);
+  gPenthouseRoof.translate(-10.4, 4.36, -4.6);
+  const gNorthBulkhead = scaleUV(new THREE.BoxGeometry(4.4, 5.4, 3.6), 2.0, 2.2);
+  gNorthBulkhead.translate(-9.4, 2.7, -10.8);
+  const gKioskBase = scaleUV(new THREE.BoxGeometry(3.4, 1.05, 4.8), 1.6, 1.0);
+  gKioskBase.translate(10.6, 0.525, 0.6);
+  const steelBuildings = new THREE.Mesh(mergeParts([gPenthouseRoof, gNorthBulkhead, gKioskBase]), matBrushedSteel);
+  steelBuildings.castShadow = true;
+  steelBuildings.receiveShadow = true;
+  scene.add(steelBuildings);
 
   const kioskInnerGlow = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 1.15, 3.3),
@@ -437,10 +426,7 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
     acFrameTransforms.push({ pos: [10.05, 1.42, zP], scale: [0.09, 2.84, 0.09] });
   }
 
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.0, 1.0), matPaintedMetal, acBodyTransforms));
-  scene.add(createInstanced(new THREE.CylinderGeometry(1, 1, 1, 18), matDarkTrim, acFanTransforms, { castShadow: false }));
-
-  // 排风方管（调整左侧竖管退后至 Z = -0.35，彻底避免机位 3 遮挡高压危险灯牌）
+  // 排风方管（与灯箱外壳同属 matBrushedSteel，下文合并为单一 InstancedMesh）
   const ductTransforms = [
     { pos: [10.6, 3.15, -6.8], scale: [0.85, 0.72, 9.2] },
     { pos: [10.6, 1.9, -11.3], scale: [0.85, 3.2, 0.78] },
@@ -449,9 +435,8 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
     { pos: [-8.3, 2.45, -0.35], scale: [0.65, 4.9, 0.65] },
     { pos: [2.2, 0.45, -13.8], scale: [11.5, 0.58, 0.62] },
   ];
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.4, 1.0), matBrushedSteel, ductTransforms));
 
-  // 压力管路与排汽烟囱（左侧瓦楞墙横管降至 Y=2.86 且收止于 Z=-4.95，彻底避让「霓虹回响」左下角！）
+  // 压力管路、排汽烟囱与空调风扇（共享同一 matDarkTrim Cylinder InstancedMesh）
   const pipeTransforms = [
     { pos: [8.35, 3.45, -6.6], rot: [Math.PI / 2, 0, 0], scale: [0.14, 8.8, 0.14] },
     { pos: [8.35, 3.12, -6.6], rot: [Math.PI / 2, 0, 0], scale: [0.09, 8.8, 0.09] },
@@ -459,15 +444,23 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
     { pos: [5.4, 1.35, -13.2], scale: [0.36, 2.7, 0.36] },
     { pos: [-5.8, 1.25, -13.0], scale: [0.34, 2.5, 0.34] },
   ];
-  scene.add(createInstanced(new THREE.CylinderGeometry(1, 1, 1, 18), matDarkTrim, pipeTransforms, { castShadow: false }));
+  scene.add(
+    createInstanced(
+      new THREE.CylinderGeometry(1, 1, 1, 18),
+      matDarkTrim,
+      [...acFanTransforms, ...pipeTransforms],
+      { castShadow: false }
+    )
+  );
 
+  // 空调外机与配电箱（共享同一 matPaintedMetal Box InstancedMesh）
   const elecBoxTransforms = [
     { pos: [-7.5, 0.85, -1.2], scale: [0.85, 1.7, 1.1] },
     { pos: [-7.55, 0.72, -3.5], scale: [0.75, 1.44, 1.35] },
     { pos: [7.8, 0.82, -1.6], scale: [0.78, 1.64, 0.95] },
     { pos: [4.2, 0.56, -12.6], scale: [1.3, 1.12, 0.82] },
   ];
-  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 1), matPaintedMetal, elecBoxTransforms));
+  scene.add(createInstanced(scaleUV(new THREE.BoxGeometry(1, 1, 1), 1, 1), matPaintedMetal, [...acBodyTransforms, ...elecBoxTransforms]));
 
   const bollardTransforms = [
     { pos: [-6.15, 0.44, -4.6], scale: [0.11, 0.88, 0.11] },
@@ -479,15 +472,15 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   ];
   scene.add(createInstanced(new THREE.CylinderGeometry(1, 1.15, 1, 12), matHazardYellow, bollardTransforms, { castShadow: false }));
 
+  // 停机坪地灯与青色霓虹边框灯管共享同一 beaconMatCyan Cylinder InstancedMesh
   const padBeacons = [
-    { pos: [-3.9, 0.05, -6.9], scale: [0.22, 0.08, 0.22] },
-    { pos: [4.7, 0.05, -6.9], scale: [0.22, 0.08, 0.22] },
-    { pos: [-3.9, 0.05, 1.7], scale: [0.22, 0.08, 0.22] },
-    { pos: [4.7, 0.05, 1.7], scale: [0.22, 0.08, 0.22] },
-    { pos: [0.4, 0.05, -7.2], scale: [0.26, 0.08, 0.16] },
-    { pos: [0.4, 0.05, 2.0], scale: [0.26, 0.08, 0.16] },
+    { pos: [-3.9, 0.05, -6.9], scale: [0.20, 0.08, 0.20] },
+    { pos: [4.7, 0.05, -6.9], scale: [0.20, 0.08, 0.20] },
+    { pos: [-3.9, 0.05, 1.7], scale: [0.20, 0.08, 0.20] },
+    { pos: [4.7, 0.05, 1.7], scale: [0.20, 0.08, 0.20] },
+    { pos: [0.4, 0.05, -7.2], scale: [0.24, 0.08, 0.15] },
+    { pos: [0.4, 0.05, 2.0], scale: [0.24, 0.08, 0.15] },
   ];
-  scene.add(createInstanced(new THREE.CylinderGeometry(0.8, 1, 1, 12), beaconMatCyan, padBeacons, { castShadow: false, receiveShadow: false }));
 
   const stripLightsAmber = [
     { pos: [8.45, 3.42, -6.8], scale: [0.08, 0.09, 5.2] },
@@ -643,15 +636,20 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
 
   scene.add(
     createInstanced(
-      scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.4, 0.8),
+      scaleUV(new THREE.BoxGeometry(1, 1, 1), 1.4, 0.9),
       matBrushedSteel,
-      [...signBackingBoxes, ...signFlangeCollars]
+      [...ductTransforms, ...signBackingBoxes, ...signFlangeCollars]
     )
   );
   scene.add(createInstanced(new THREE.BoxGeometry(1, 1, 1), matDarkTrim, signDarkHardware, { castShadow: true }));
 
-  const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
-  scene.add(createInstanced(tubeGeo, beaconMatCyan, tubesByColor.cyan, { castShadow: false, receiveShadow: false }));
+  const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
+  scene.add(
+    createInstanced(tubeGeo, beaconMatCyan, [...padBeacons, ...tubesByColor.cyan], {
+      castShadow: false,
+      receiveShadow: false,
+    })
+  );
   scene.add(createInstanced(tubeGeo, beaconMatMagenta, tubesByColor.magenta, { castShadow: false, receiveShadow: false }));
   scene.add(createInstanced(tubeGeo, beaconMatAmber, tubesByColor.amber, { castShadow: false, receiveShadow: false }));
 
@@ -667,17 +665,12 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   benchBase.castShadow = true;
   testBenchGroup.add(benchBase);
 
-  // 后沿低矮深钢挡光唇边（柔化地面反光对 MAT-03 检视台的干扰，同时增加机械结构层次）
-  const benchBackLip = new THREE.Mesh(scaleUV(new THREE.BoxGeometry(8.6, 0.24, 0.12), 4, 0.4), matDarkTrim);
-  benchBackLip.position.set(0, 0.26, 5.26);
-  benchBackLip.receiveShadow = true;
-  testBenchGroup.add(benchBackLip);
-
   const benchGlowTrim = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.03, 0.035), benchTrimMat);
   benchGlowTrim.position.set(0, 0.15, 7.18);
   testBenchGroup.add(benchGlowTrim);
 
-  const plinthTransforms = [];
+  // 后沿低矮深钢挡光唇边并入底座 matDarkTrim InstancedMesh，节省 Draw Call
+  const plinthTransforms = [{ pos: [0, 0.26, 5.26], scale: [8.6, 0.24, 0.12] }];
   const collarTransforms = [];
   const cradleTransforms = [];
 
@@ -830,37 +823,32 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   spireBeacon.position.y = 72.5;
   megatowerGroup.add(spireBeacon);
 
-  const skyBeamMat = createHologramVeilMaterial(0x00ecff, 0xff2885, 0.42);
-  const skyBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.35, 42, 16, 1, true), skyBeamMat);
-  skyBeam.position.y = 92.5;
-  megatowerGroup.add(skyBeam);
-
-  // 精密全息数据流外罩 + 错落有致的 4 层不同半径/倾角扫描光环
-  const holoSheathMat = createHologramVeilMaterial(0x00e2ff, 0xff2480, 0.42);
-  const holoSheath = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 8.8, 34, 32, 1, true), holoSheathMat);
-  holoSheath.position.y = 39;
-  megatowerGroup.add(holoSheath);
+  // 合并静止全息外罩 + 冲天信标光束为 1 Draw Call；合并同色旋转光环为 2 Draw Calls（共省 3 Draw Calls）
+  const gSkyBeam = new THREE.CylinderGeometry(0.35, 1.35, 42, 16, 1, true);
+  gSkyBeam.translate(0, 92.5, 0);
+  const gHoloSheath = new THREE.CylinderGeometry(6.8, 8.8, 34, 32, 1, true);
+  gHoloSheath.translate(0, 39, 0);
+  const holoSheathMat = createHologramVeilMaterial(0x00e4ff, 0xff2480, 0.42);
+  megatowerGroup.add(new THREE.Mesh(mergeParts([gSkyBeam, gHoloSheath]), holoSheathMat));
 
   const holoRingMatCyan = createHologramVeilMaterial(0x00ecff, 0x62f5ff, 0.64);
   const holoRingMatMag = createHologramVeilMaterial(0xff2480, 0xff7bb8, 0.62);
 
-  const holoRing1 = new THREE.Mesh(new THREE.CylinderGeometry(16.2, 16.2, 1.4, 48, 1, true), holoRingMatCyan);
-  holoRing1.position.y = 31;
-  megatowerGroup.add(holoRing1);
+  const gRing1 = new THREE.CylinderGeometry(16.2, 16.2, 1.4, 48, 1, true);
+  gRing1.translate(0, 31, 0);
+  const gRing3 = new THREE.CylinderGeometry(10.2, 10.2, 1.3, 48, 1, true);
+  gRing3.rotateZ(-0.06);
+  gRing3.translate(0, 53, 0);
+  const holoRingsCyan = new THREE.Mesh(mergeParts([gRing1, gRing3]), holoRingMatCyan);
+  megatowerGroup.add(holoRingsCyan);
 
-  const holoRing2 = new THREE.Mesh(new THREE.CylinderGeometry(12.8, 12.8, 1.8, 48, 1, true), holoRingMatMag);
-  holoRing2.position.y = 43;
-  holoRing2.rotation.z = 0.09; // 轻微倾角错落，增加科幻立体张力
-  megatowerGroup.add(holoRing2);
-
-  const holoRing3 = new THREE.Mesh(new THREE.CylinderGeometry(10.2, 10.2, 1.3, 48, 1, true), holoRingMatCyan);
-  holoRing3.position.y = 53;
-  holoRing3.rotation.z = -0.06;
-  megatowerGroup.add(holoRing3);
-
-  const holoRing4 = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 6.6, 1.1, 36, 1, true), holoRingMatMag);
-  holoRing4.position.y = 62;
-  megatowerGroup.add(holoRing4);
+  const gRing2 = new THREE.CylinderGeometry(12.8, 12.8, 1.8, 48, 1, true);
+  gRing2.rotateZ(0.09);
+  gRing2.translate(0, 43, 0);
+  const gRing4 = new THREE.CylinderGeometry(6.6, 6.6, 1.1, 36, 1, true);
+  gRing4.translate(0, 62, 0);
+  const holoRingsMag = new THREE.Mesh(mergeParts([gRing2, gRing4]), holoRingMatMag);
+  megatowerGroup.add(holoRingsMag);
 
   // 天际线高楼剪影 + 红色航空障碍灯（全 InstancedMesh）
   const buildingTransforms = [];
@@ -907,21 +895,32 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   // =========================================================================
   // 8. 大气蒸汽薄雾层 & GPU 驱动飘落雨丝粒子（InstancedMesh）
   // =========================================================================
+  // 合并 4 片大气排风蒸汽层为单一 Mesh（顶点色携带各自色彩与透明度，节省 3 Draw Calls）
   const steamConfigs = [
     { pos: [5.4, 3.6, -13.1], size: [3.2, 4.2], rotY: 0.15, color: 0x5caed0, opacity: 0.16 },
     { pos: [-5.8, 3.5, -12.9], size: [3.0, 4.0], rotY: -0.22, color: 0x9e5aa8, opacity: 0.15 },
     { pos: [8.4, 2.2, -5.8], size: [3.6, 3.4], rotY: -1.1, color: 0xd0925c, opacity: 0.13 },
     { pos: [0.5, 4.8, -17.5], size: [12.0, 6.0], rotY: 0.0, color: 0x2f6c8f, opacity: 0.15 },
   ];
+  const steamGeos = [];
+  const tmpCol = new THREE.Color();
   for (const s of steamConfigs) {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(s.size[0], s.size[1]),
-      createSteamPlumeMaterial(s.color, s.opacity)
-    );
-    m.position.set(...s.pos);
-    m.rotation.y = s.rotY;
-    scene.add(m);
+    const pg = new THREE.PlaneGeometry(s.size[0], s.size[1]).toNonIndexed();
+    pg.rotateY(s.rotY);
+    pg.translate(s.pos[0], s.pos[1], s.pos[2]);
+    tmpCol.setHex(s.color);
+    const vCount = pg.attributes.position.count;
+    const tintArr = new Float32Array(vCount * 4);
+    for (let vi = 0; vi < vCount; vi++) {
+      tintArr[vi * 4 + 0] = tmpCol.r;
+      tintArr[vi * 4 + 1] = tmpCol.g;
+      tintArr[vi * 4 + 2] = tmpCol.b;
+      tintArr[vi * 4 + 3] = s.opacity;
+    }
+    pg.setAttribute('aPlumeTint', new THREE.BufferAttribute(tintArr, 4));
+    steamGeos.push(pg);
   }
+  scene.add(new THREE.Mesh(mergeParts(steamGeos), createSteamPlumeMaterial(0xffffff, 0.16, true)));
 
   const MAX_RAIN = QUALITY_PRESETS.high.rainCount;
   const rainBaseGeo = new THREE.PlaneGeometry(0.015, 0.70);
@@ -1013,10 +1012,8 @@ export function createStage1Scene(bakedAssets, initialTier = 'high') {
   function update(dt, elapsed) {
     wetShaderUniforms.uTime.value = elapsed;
 
-    holoRing1.rotation.y = elapsed * 0.12;
-    holoRing2.rotation.y = -elapsed * 0.20;
-    holoRing3.rotation.y = elapsed * 0.16;
-    holoRing4.rotation.y = -elapsed * 0.26;
+    holoRingsCyan.rotation.y = elapsed * 0.14;
+    holoRingsMag.rotation.y = -elapsed * 0.22;
 
     // 柔和呼吸微幅自转，便于肉眼检视法线凹凸与高光流动
     for (let i = 0; i < specimenMeshes.length; i++) {

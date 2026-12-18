@@ -31,7 +31,7 @@ export function initDebugInterface(context) {
 
     startGame() {
       context.hideLoadingScreen?.();
-      context.applyCameraPreset(0);
+      context.applyCameraPreset(context.defaultPresetIndex ?? 0);
       return true;
     },
 
@@ -44,6 +44,7 @@ export function initDebugInterface(context) {
       return context.getCameraPresets().map((p) => ({
         index: p.index,
         id: p.id,
+        stage: p.stage || 1,
         name: p.name,
         position: [...p.position],
         target: [...p.target],
@@ -51,8 +52,8 @@ export function initDebugInterface(context) {
       }));
     },
 
-    applyCameraPreset(index) {
-      return context.applyCameraPreset(index);
+    applyCameraPreset(indexOrId) {
+      return context.applyCameraPreset(indexOrId);
     },
 
     getMetrics() {

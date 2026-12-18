@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>霓虹回响 // NEON ECHO — 阶段 1 光影与材质测试台</title>
+  <title>霓虹回响 // NEON ECHO — 阶段 2 英雄资产特写</title>
   <style>
     :root {
       --bg-deep: #04080f;
@@ -309,8 +309,8 @@
 
   <div id="loading-screen" data-loading="true">
     <div class="loader-frame">
-      <div class="loader-kicker">NEON ECHO // STAGE 01 GPU LOOKDEV PIPELINE</div>
-      <div class="loader-title">霓虹回响 <span>PBR GPU BAKER</span></div>
+      <div class="loader-kicker">NEON ECHO // STAGE 02 HERO ASSET LOOKDEV</div>
+      <div class="loader-title">霓虹回响 <span>HERO ASSET FORGE</span></div>
       <div class="loader-bar-track">
         <div class="loader-bar-fill" id="loading-bar"></div>
       </div>
@@ -324,7 +324,7 @@
   <div id="hud-root">
     <div class="hud-badge">
       <span class="dot"></span>
-      <span class="title">NEON ECHO · S1</span>
+      <span class="title">NEON ECHO · S2</span>
       <span class="metrics" id="hud-metrics">FPS -- · DC -- · HIGH</span>
     </div>
 
@@ -338,13 +338,24 @@
 
       <div class="hud-divider"></div>
 
-      <div class="hud-group" id="preset-group">
-        <span class="hud-label">CAM</span>
-        <button class="hud-btn is-active" data-preset="0" title="天台全貌 + 全息巨塔">0</button>
-        <button class="hud-btn" data-preset="1" title="湿滑积水倒影特写">1</button>
-        <button class="hud-btn is-accent" data-preset="2" title="TestBench 5套PBR材质">TB</button>
-        <button class="hud-btn" data-preset="3" title="3块中英文霓虹灯牌">3</button>
-        <button class="hud-btn" data-preset="4" title="高角俯瞰天台工业密度">4</button>
+      <div class="hud-group" id="preset-s1-group">
+        <span class="hud-label">S1</span>
+        <button class="hud-btn" data-preset="0" title="天台全貌 + 全息巨塔 (键 0)">0</button>
+        <button class="hud-btn" data-preset="1" title="湿滑积水倒影特写 (键 1)">1</button>
+        <button class="hud-btn" data-preset="2" title="TestBench 5套PBR材质 (键 2)">TB</button>
+        <button class="hud-btn" data-preset="3" title="3块中英文霓虹灯牌 (键 3)">3</button>
+        <button class="hud-btn" data-preset="4" title="高角俯瞰天台工业密度 (键 4)">4</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <div class="hud-group" id="preset-s2-group">
+        <span class="hud-label">S2</span>
+        <button class="hud-btn is-accent is-active" data-preset="5" title="S2-0 第一人称持枪视角 (键 5)">FPS</button>
+        <button class="hud-btn is-accent" data-preset="6" title="S2-1 脉冲步枪 3/4 侧面特写 (键 6)">RIFLE</button>
+        <button class="hud-btn is-accent" data-preset="7" title="S2-2 悬浮巡逻无人机近景 (键 7)">DRONE</button>
+        <button class="hud-btn is-accent" data-preset="8" title="S2-3 自动哨戒炮近景 (键 8)">TURRET</button>
+        <button class="hud-btn is-accent" data-preset="9" title="S2-4 信号干扰塔+敌方同框比例 (键 9)">GROUP</button>
       </div>
 
       <div class="hud-divider"></div>
