@@ -565,6 +565,7 @@ export function createLaserBeamMaterial(colorHex = 0xff1634, opacity = 0.72) {
       uTime: wetShaderUniforms.uTime,
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
+      uCharge: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -577,13 +578,18 @@ export function createLaserBeamMaterial(colorHex = 0xff1634, opacity = 0.72) {
       uniform float uTime;
       uniform vec3 uColor;
       uniform float uOpacity;
+      uniform float uCharge;
       varying vec2 vUv;
       void main() {
-        float along = pow(1.0 - vUv.y, 1.85) * smoothstep(0.0, 0.03, vUv.y);
-        float pulse = 0.86 + 0.14 * sin(vUv.y * 42.0 - uTime * 14.0);
-        float alpha = along * pulse * uOpacity;
+        float along = pow(1.0 - vUv.y, mix(1.85, 0.85, uCharge)) * smoothstep(0.0, 0.02, vUv.y);
+        float freq = mix(42.0, 76.0, uCharge);
+        float speed = mix(14.0, 38.0, uCharge);
+        float pulse = mix(0.86, 0.78, uCharge) + mix(0.14, 0.32, uCharge) * sin(vUv.y * freq - uTime * speed);
+        float alpha = along * pulse * min(0.95, uOpacity + uCharge * 0.25);
         if (alpha < 0.005) discard;
-        gl_FragColor = vec4(uColor * 1.65, alpha);
+        // 充能时强化高饱和猩红激光，避免过曝发白成粉棒
+        vec3 hotCol = mix(uColor * 1.65, vec3(2.55, 0.10, 0.20), uCharge * 0.88);
+        gl_FragColor = vec4(hotCol * (1.0 + uCharge * 0.55), alpha);
       }
     `,
   });
@@ -645,6 +651,7 @@ export function createJammerCoreMaterial() {
       uTime: wetShaderUniforms.uTime,
       uColorA: { value: new THREE.Color(0xff7208) },
       uColorB: { value: new THREE.Color(0xff147a) },
+      uHitFlash: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -662,6 +669,7 @@ export function createJammerCoreMaterial() {
       uniform float uTime;
       uniform vec3 uColorA;
       uniform vec3 uColorB;
+      uniform float uHitFlash;
       varying vec2 vUv;
       varying vec3 vNormalW;
       varying vec3 vPosW;
@@ -682,7 +690,15 @@ export function createJammerCoreMaterial() {
 
         vec3 col = mix(baseCol, hotCore, wave2 * 0.46 + fresnel * 0.28);
         float energy = (1.32 + wave1 * 0.92 + wave2 * 0.72 + fresnel * 0.80 + cellGrid) * breath;
-        gl_FragColor = vec4(col * energy, 1.0);
+        vec3 finalCol = col * energy;
+
+        if (uHitFlash > 0.005) {
+          float arc = 0.5 + 0.5 * sin(vUv.y * 74.0 + uTime * 36.0);
+          vec3 flashCol = mix(vec3(0.45, 1.65, 2.15), vec3(2.25, 1.95, 1.55), 0.35 + 0.65 * arc);
+          finalCol = mix(finalCol, flashCol * (0.95 + fresnel * 0.75), clamp(uHitFlash * 0.68, 0.0, 1.0));
+        }
+
+        gl_FragColor = vec4(finalCol, 1.0);
       }
     `,
   });

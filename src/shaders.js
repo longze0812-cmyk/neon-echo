@@ -7,6 +7,10 @@ export const wetShaderUniforms = {
   uTime: { value: 0 },
   uRainIntensity: { value: 1.0 },
   uPuddleLevel: { value: 0.56 },
+  // 阶段 3 零额外 Draw Call 局部世界空间受击闪白（xyz=受击点, w=闪白强度 0..1）
+  uHitFlashOrigin: { value: new THREE.Vector4(0, -100, 0, 0) },
+  uHitFlashRadius: { value: 1.25 },
+  uHitFlashColor: { value: new THREE.Color(0xc8f8ff) },
 };
 
 /**
@@ -40,6 +44,9 @@ export function applyWetSurfaceShader(material, options = {}) {
     shader.uniforms.uTime = wetShaderUniforms.uTime;
     shader.uniforms.uRainIntensity = wetShaderUniforms.uRainIntensity;
     shader.uniforms.uPuddleLevel = wetShaderUniforms.uPuddleLevel;
+    shader.uniforms.uHitFlashOrigin = wetShaderUniforms.uHitFlashOrigin;
+    shader.uniforms.uHitFlashRadius = wetShaderUniforms.uHitFlashRadius;
+    shader.uniforms.uHitFlashColor = wetShaderUniforms.uHitFlashColor;
     shader.uniforms.uWetness = { value: wetness };
     shader.uniforms.uPuddleStrength = { value: puddleStrength };
     shader.uniforms.uPuddleScale = { value: puddleScale };
@@ -253,7 +260,9 @@ export function applyWetSurfaceShader(material, options = {}) {
       }
     `;
 
-    const fragPropsDecl = useVertexPbrProps ? `varying vec4 vMatProps;\n` : '';
+    const fragPropsDecl = useVertexPbrProps
+      ? `varying vec4 vMatProps;\nuniform vec4 uHitFlashOrigin;\nuniform float uHitFlashRadius;\nuniform vec3 uHitFlashColor;\n`
+      : '';
     const fragMapOverride = useVertexPbrProps
       ? `
         if ( vMatProps.w > 0.5 ) {
@@ -278,6 +287,22 @@ export function applyWetSurfaceShader(material, options = {}) {
       ? `
         if ( vMatProps.z > 0.5 ) {
           totalEmissiveRadiance += vColor.rgb;
+        }
+      `
+      : '';
+
+    const fragHitFlashApply = useVertexPbrProps
+      ? `
+        if ( uHitFlashOrigin.w > 0.005 ) {
+          float hfDist = distance( vWetWorldPos, uHitFlashOrigin.xyz );
+          float hfMask = smoothstep( uHitFlashRadius, uHitFlashRadius * 0.18, hfDist ) * uHitFlashOrigin.w;
+          if ( hfMask > 0.002 ) {
+            vec3 hfV = normalize( cameraPosition - vWetWorldPos );
+            float hfRim = pow( 1.0 - clamp( dot( wetWorldN, hfV ), 0.0, 1.0 ), 2.2 );
+            float hfCore = smoothstep( uHitFlashRadius * 0.36, 0.0, hfDist );
+            // 克制受击高亮：保留装甲 PBR 倒角细节，仅在受击核心与边缘产生锐利电弧受击光
+            outgoingLight += uHitFlashColor * hfMask * ( 0.24 + hfRim * 0.88 + hfCore * 0.56 );
+          }
         }
       `
       : '';
@@ -373,6 +398,7 @@ export function applyWetSurfaceShader(material, options = {}) {
           float glassFresnel = pow( 1.0 - clamp( dot( wetWorldN, glassV ), 0.0, 1.0 ), 2.8 );
           outgoingLight += vec3( 0.16, 0.62, 0.84 ) * glassFresnel * 0.58;
         }
+        ${fragHitFlashApply}
         #include <opaque_fragment>
         `
       );

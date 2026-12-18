@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>霓虹回响 // NEON ECHO — 阶段 2 英雄资产特写</title>
+  <title>霓虹回响 // NEON ECHO — 阶段 3 音效与打击感闭环</title>
   <style>
     :root {
       --bg-deep: #04080f;
@@ -225,8 +225,8 @@
       right: 16px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
+      gap: 6px;
+      padding: 5px 7px;
       background: var(--panel-bg);
       border: 1px solid var(--panel-border);
       backdrop-filter: blur(8px);
@@ -236,19 +236,19 @@
     .hud-group {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
     }
 
     .hud-divider {
       width: 1px;
-      height: 18px;
+      height: 16px;
       background: rgba(255, 255, 255, 0.14);
       margin: 0 2px;
     }
 
     .hud-label {
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 9px;
       color: var(--text-dim);
       letter-spacing: 0.08em;
       margin-right: 2px;
@@ -260,8 +260,8 @@
       background: rgba(12, 24, 40, 0.65);
       color: var(--text-main);
       font-family: var(--font-mono);
-      font-size: 11px;
-      padding: 4px 8px;
+      font-size: 10px;
+      padding: 3px 6px;
       cursor: pointer;
       transition: all 0.15s ease;
     }
@@ -283,6 +283,163 @@
       border-color: var(--magenta);
       color: #ff69ad;
       background: rgba(255, 42, 133, 0.16);
+    }
+
+    .hud-btn.is-s3 {
+      border-color: rgba(255, 140, 36, 0.36);
+      color: #ffd39b;
+    }
+
+    .hud-btn.is-s3:hover {
+      border-color: var(--amber);
+      color: #ffffff;
+      background: rgba(255, 140, 36, 0.22);
+    }
+
+    .hud-btn.is-muted {
+      border-color: rgba(255, 58, 84, 0.65);
+      background: rgba(255, 42, 72, 0.2);
+      color: #ff7a8f;
+    }
+
+    /* 阶段 3 极简动态赛博准星 & Hitmarker（仅 FPS 视角可见，0 Draw Call） */
+    #fps-reticle {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 0;
+      height: 0;
+      z-index: 15;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      --reticle-gap: 8px;
+      --reticle-color: rgba(112, 245, 255, 0.92);
+    }
+
+    #fps-reticle.is-visible {
+      opacity: 1;
+    }
+
+    #fps-reticle.is-target-weak {
+      --reticle-color: rgba(255, 76, 128, 0.96);
+    }
+
+    #fps-reticle.is-target-armor {
+      --reticle-color: rgba(255, 188, 72, 0.94);
+    }
+
+    #fps-reticle.is-reloading .reticle-ticks {
+      opacity: 0.28;
+    }
+
+    .reticle-dot {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 3px;
+      height: 3px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: var(--reticle-color);
+      box-shadow: 0 0 6px var(--reticle-color);
+    }
+
+    .reticle-tick {
+      position: absolute;
+      background: var(--reticle-color);
+      box-shadow: 0 0 5px rgba(0, 232, 255, 0.55);
+      transition: background 0.1s ease;
+    }
+
+    .reticle-tick.top {
+      width: 1.6px;
+      height: 9px;
+      left: -0.8px;
+      bottom: var(--reticle-gap);
+    }
+
+    .reticle-tick.bottom {
+      width: 1.6px;
+      height: 9px;
+      left: -0.8px;
+      top: var(--reticle-gap);
+    }
+
+    .reticle-tick.left {
+      height: 1.6px;
+      width: 10px;
+      top: -0.8px;
+      right: var(--reticle-gap);
+    }
+
+    .reticle-tick.right {
+      height: 1.6px;
+      width: 10px;
+      top: -0.8px;
+      left: var(--reticle-gap);
+    }
+
+    #fps-hitmarker {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 34px;
+      height: 34px;
+      transform: translate(-50%, -50%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #fps-hitmarker.is-visible {
+      opacity: 1;
+    }
+
+    #fps-hitmarker svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    #fps-hitmarker .hm-line {
+      stroke: #72f6ff;
+      stroke-width: 2.1;
+      stroke-linecap: square;
+      filter: drop-shadow(0 0 4px rgba(0, 238, 255, 0.85));
+    }
+
+    #fps-hitmarker.is-weakpoint .hm-line {
+      stroke: #ff2a5e;
+      stroke-width: 2.6;
+      filter: drop-shadow(0 0 6px rgba(255, 36, 92, 0.95));
+    }
+
+    #reticle-status {
+      position: absolute;
+      top: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      white-space: nowrap;
+      color: var(--cyan);
+      padding: 2px 8px;
+      border-radius: 2px;
+      background: rgba(4, 10, 18, 0.72);
+      border: 1px solid rgba(0, 232, 255, 0.24);
+      text-shadow: 0 0 8px rgba(0, 0, 0, 0.85);
+    }
+
+    #reticle-status:empty {
+      display: none;
+    }
+
+    #reticle-status.is-warn {
+      color: #ff6b80;
+      border-color: rgba(255, 58, 92, 0.48);
+      text-shadow: 0 0 10px rgba(255, 42, 85, 0.72);
     }
 
     #hud-restore {
@@ -309,8 +466,8 @@
 
   <div id="loading-screen" data-loading="true">
     <div class="loader-frame">
-      <div class="loader-kicker">NEON ECHO // STAGE 02 HERO ASSET LOOKDEV</div>
-      <div class="loader-title">霓虹回响 <span>HERO ASSET FORGE</span></div>
+      <div class="loader-kicker">NEON ECHO // STAGE 03 AUDIO &amp; COMBAT JUICE</div>
+      <div class="loader-title">霓虹回响 <span>BALLISTICS &amp; SYNTH</span></div>
       <div class="loader-bar-track">
         <div class="loader-bar-fill" id="loading-bar"></div>
       </div>
@@ -321,10 +478,30 @@
     </div>
   </div>
 
+  <!-- 阶段 3 屏幕中心极简赛博动态准星 & Hitmarker -->
+  <div id="fps-reticle" aria-hidden="true">
+    <div class="reticle-ticks">
+      <div class="reticle-tick top"></div>
+      <div class="reticle-tick bottom"></div>
+      <div class="reticle-tick left"></div>
+      <div class="reticle-tick right"></div>
+    </div>
+    <div class="reticle-dot"></div>
+    <div id="fps-hitmarker">
+      <svg viewBox="0 0 36 36" fill="none">
+        <line class="hm-line" x1="5" y1="5" x2="13" y2="13" />
+        <line class="hm-line" x1="31" y1="5" x2="23" y2="13" />
+        <line class="hm-line" x1="5" y1="31" x2="13" y2="23" />
+        <line class="hm-line" x1="31" y1="31" x2="23" y2="23" />
+      </svg>
+    </div>
+    <div id="reticle-status"></div>
+  </div>
+
   <div id="hud-root">
     <div class="hud-badge">
       <span class="dot"></span>
-      <span class="title">NEON ECHO · S2</span>
+      <span class="title">NEON ECHO · S3</span>
       <span class="metrics" id="hud-metrics">FPS -- · DC -- · HIGH</span>
     </div>
 
@@ -351,11 +528,20 @@
 
       <div class="hud-group" id="preset-s2-group">
         <span class="hud-label">S2</span>
-        <button class="hud-btn is-accent is-active" data-preset="5" title="S2-0 第一人称持枪视角 (键 5)">FPS</button>
+        <button class="hud-btn is-accent is-active" data-preset="5" title="S2-0 第一人称持枪靶场视角 (键 5)">FPS</button>
         <button class="hud-btn is-accent" data-preset="6" title="S2-1 脉冲步枪 3/4 侧面特写 (键 6)">RIFLE</button>
         <button class="hud-btn is-accent" data-preset="7" title="S2-2 悬浮巡逻无人机近景 (键 7)">DRONE</button>
         <button class="hud-btn is-accent" data-preset="8" title="S2-3 自动哨戒炮近景 (键 8)">TURRET</button>
         <button class="hud-btn is-accent" data-preset="9" title="S2-4 信号干扰塔+敌方同框比例 (键 9)">GROUP</button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <div class="hud-group" id="s3-test-group">
+        <span class="hud-label">S3</span>
+        <button class="hud-btn is-s3" id="s3-fire-btn" title="脉冲步枪 5 连射演示 (左键也可开火)">FIRE</button>
+        <button class="hud-btn is-s3" id="s3-reload-btn" title="战术换弹动画演示 (快捷键 R)">RELOAD</button>
+        <button class="hud-btn" id="s3-mute-btn" title="切换 Web Audio 静音 (快捷键 M)">MUTE</button>
       </div>
 
       <div class="hud-divider"></div>

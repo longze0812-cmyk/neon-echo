@@ -68,6 +68,48 @@ export function initDebugInterface(context) {
       context.setUiVisible?.(Boolean(visible));
       return Boolean(visible);
     },
+
+    // =========================================================================
+    // 阶段 3 确定性打击感展示 & Web Audio 音效自检接口
+    // =========================================================================
+    getStage3Shots() {
+      return context.getStage3Shots?.() || [];
+    },
+
+    applyStage3Shot(slotIndex) {
+      return context.applyStage3Shot?.(slotIndex) ?? null;
+    },
+
+    triggerFire() {
+      return context.triggerFire?.() ?? false;
+    },
+
+    triggerBurst(count = 5) {
+      return context.triggerBurst?.(count) ?? false;
+    },
+
+    triggerReload() {
+      return context.triggerReload?.() ?? false;
+    },
+
+    setMuted(muted) {
+      return context.setMuted?.(Boolean(muted)) ?? false;
+    },
+
+    setDroneWarningCharge(level) {
+      return context.setDroneWarningCharge?.(Number(level) || 0) ?? false;
+    },
+
+    async testAudioEngine() {
+      if (!context.testAudioEngine) {
+        return { ok: false, error: 'audio engine not mounted' };
+      }
+      return context.testAudioEngine();
+    },
+
+    getCombatState() {
+      return context.getCombatState?.() ?? null;
+    },
   };
 
   window.__DEBUG__ = debugApi;

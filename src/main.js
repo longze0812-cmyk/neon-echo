@@ -9,6 +9,9 @@ import {
 } from './postprocessing.js';
 import { createStage1Scene } from './stage1-scene.js';
 import { attachStage2Showcase } from './stage2-showcase.js';
+import { createAudioEngine } from './audio.js';
+import { createCombatJuiceSystem } from './combat-juice.js';
+import { createWeaponController } from './weapon-controller.js';
 import { initDebugInterface } from './debug.js';
 
 const appEl = document.getElementById('app');
@@ -22,6 +25,14 @@ const hudHideBtn = document.getElementById('hud-hide-btn');
 const hudRestoreBtn = document.getElementById('hud-restore');
 const qualityButtons = Array.from(document.querySelectorAll('[data-quality]'));
 const presetButtons = Array.from(document.querySelectorAll('[data-preset]'));
+const s3FireBtn = document.getElementById('s3-fire-btn');
+const s3ReloadBtn = document.getElementById('s3-reload-btn');
+const s3MuteBtn = document.getElementById('s3-mute-btn');
+const reticleEls = {
+  root: document.getElementById('fps-reticle'),
+  hitmarker: document.getElementById('fps-hitmarker'),
+  statusLabel: document.getElementById('reticle-status'),
+};
 
 let currentQuality = loadSavedQuality();
 let activePresetIndex = 0;
@@ -62,6 +73,9 @@ let lastRenderTriangles = 0;
 let stage1 = null;
 let stage2 = null;
 let postfx = null;
+let audio = null;
+let combatJuice = null;
+let weaponController = null;
 let elapsed = 0;
 let lastTick = performance.now();
 
@@ -112,6 +126,22 @@ function getAllPresets() {
   return [];
 }
 
+function syncMuteButton() {
+  if (!s3MuteBtn || !audio) return;
+  const muted = audio.isMuted();
+  s3MuteBtn.textContent = muted ? 'MUTED' : 'MUTE';
+  s3MuteBtn.classList.toggle('is-muted', muted);
+}
+
+function renderOneFrameImmediate() {
+  if (!postfx) return;
+  renderer.info.autoReset = false;
+  renderer.info.reset();
+  postfx.render(elapsed);
+  lastRenderCalls = renderer.info.render.calls;
+  lastRenderTriangles = renderer.info.render.triangles;
+}
+
 function applyCameraPreset(indexOrId) {
   const presets = getAllPresets();
   if (!presets.length) return false;
@@ -136,17 +166,27 @@ function applyCameraPreset(indexOrId) {
   controls.target.set(...preset.target);
   controls.update();
 
+  weaponController?.syncCameraBasisFromCurrent(Boolean(preset.isFps));
   syncPresetButtons();
-
-  // 立即渲染一帧，保证自动化脚本切机位后立刻拿到稳定画面
-  if (postfx) {
-    renderer.info.autoReset = false;
-    renderer.info.reset();
-    postfx.render(elapsed);
-    lastRenderCalls = renderer.info.render.calls;
-    lastRenderTriangles = renderer.info.render.triangles;
-  }
+  renderOneFrameImmediate();
   return true;
+}
+
+function ensureFpsRangeMode() {
+  const presets = getAllPresets();
+  const current = presets[activePresetIndex];
+  if (!current?.isFps) {
+    applyCameraPreset(5);
+  }
+}
+
+function applyStage3Shot(slotIndex) {
+  if (!weaponController) return null;
+  activePresetIndex = 5;
+  syncPresetButtons();
+  const res = weaponController.applyStage3Showcase(slotIndex);
+  renderOneFrameImmediate();
+  return res;
 }
 
 function getMetrics() {
@@ -169,6 +209,32 @@ const debugApi = initDebugInterface({
   getMetrics,
   setQuality: applyQuality,
   setUiVisible,
+  getStage3Shots: () => weaponController?.stage3ShowcaseSpecs || [],
+  applyStage3Shot,
+  triggerFire: () => {
+    ensureFpsRangeMode();
+    return weaponController?.fireSingleShot() ?? false;
+  },
+  triggerBurst: (count = 5) => {
+    ensureFpsRangeMode();
+    return weaponController?.triggerDemoBurst(count) ?? false;
+  },
+  triggerReload: () => {
+    ensureFpsRangeMode();
+    return weaponController?.startReload({ force: true }) ?? false;
+  },
+  setMuted: (muted) => {
+    const res = audio?.setMuted(muted) ?? false;
+    syncMuteButton();
+    return res;
+  },
+  setDroneWarningCharge: (level) => {
+    stage2?.assets.patrolDrone.setWarningCharge(level);
+    if (level > 0.2) audio?.playWarningCharge(0.65);
+    return true;
+  },
+  testAudioEngine: () => audio?.runSelfTest(),
+  getCombatState: () => weaponController?.getState() ?? null,
 });
 
 // 绑定 UI 控件
@@ -178,10 +244,30 @@ qualityButtons.forEach((btn) => {
 presetButtons.forEach((btn) => {
   btn.addEventListener('click', () => applyCameraPreset(Number(btn.dataset.preset)));
 });
+s3FireBtn?.addEventListener('click', () => {
+  audio?.unlock();
+  ensureFpsRangeMode();
+  weaponController?.triggerDemoBurst(5);
+});
+s3ReloadBtn?.addEventListener('click', () => {
+  audio?.unlock();
+  ensureFpsRangeMode();
+  weaponController?.setAmmoCount(6);
+  weaponController?.startReload({ force: true });
+});
+s3MuteBtn?.addEventListener('click', () => {
+  audio?.unlock();
+  audio?.toggleMuted();
+  syncMuteButton();
+});
 hudHideBtn?.addEventListener('click', () => setUiVisible(false));
 hudRestoreBtn?.addEventListener('click', () => setUiVisible(true));
 window.addEventListener('keydown', (e) => {
   if (e.key === 'h' || e.key === 'H') setUiVisible(!uiVisible);
+  if (e.key === 'm' || e.key === 'M') {
+    audio?.toggleMuted();
+    syncMuteButton();
+  }
   if (e.key >= '0' && e.key <= '9') applyCameraPreset(Number(e.key));
 });
 
@@ -202,14 +288,33 @@ async function bootstrap() {
   const bakedAssets = await bakePBRTexturesAsync(renderer, updateProgressUI);
   stage1 = createStage1Scene(bakedAssets, currentQuality);
   stage2 = attachStage2Showcase(stage1, camera, bakedAssets);
+  audio = createAudioEngine();
+  syncMuteButton();
+  combatJuice = createCombatJuiceSystem({
+    scene: stage1.scene,
+    camera,
+    stage2,
+    audio,
+  });
+  weaponController = createWeaponController({
+    camera,
+    controls,
+    domElement: renderer.domElement,
+    stage2,
+    combatJuice,
+    audio,
+    reticleEls,
+  });
   postfx = createPostProcessing(renderer, stage1.scene, camera, currentQuality);
 
-  // 预热编译全部主场景着色器与 S1/S2 英雄资产贴图，避免切机位时首帧上传掉帧
-  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & HERO ASSET SHADERS...');
+  // 预热编译全部主场景、英雄资产与阶段 3 特效池着色器，杜绝首次开火掉帧
+  updateProgressUI(1.0, 'COMPILING HDR PIPELINE & COMBAT VFX SHADERS...');
   stage2.configureRigForPreset(stage2.allPresets[5]);
   renderer.compile(stage1.scene, camera);
   stage1.update(0.016, 1.5);
   stage2.update(0.016, 1.5);
+  weaponController.update(0.016, 1.5);
+  combatJuice.update(0.016, 1.5);
   applyCameraPreset(2);
   applyCameraPreset(9);
   applyCameraPreset(5);
@@ -228,9 +333,13 @@ function animate(now) {
   lastTick = now;
   elapsed += dt;
 
-  controls.update();
+  if (controls.enabled) {
+    controls.update();
+  }
   stage1.update(dt, elapsed);
   stage2?.update(dt, elapsed);
+  weaponController?.update(dt, elapsed);
+  combatJuice?.update(dt, elapsed);
 
   // EffectComposer 内含多个后处理 Pass，我们统计主场景 RenderPass 的真实几何 Draw Calls
   const infoBefore = renderer.info;

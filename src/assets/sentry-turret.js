@@ -462,10 +462,22 @@ export function createSentryTurret(materials, options = {}) {
   muzzleRight.position.set(0.096, 0.012, 0.985);
   pitchGroup.add(muzzleRight);
 
+  let hitShake = 0.0;
+
+  function triggerHitImpulse(strength = 1.0) {
+    hitShake = Math.min(1.0, Math.max(hitShake, strength));
+  }
+
   function update(dt, elapsed) {
+    if (hitShake > 0) {
+      hitShake = Math.max(0, hitShake - dt * 6.8);
+    }
+    const shakeYaw = Math.sin(elapsed * 92.0) * hitShake * 0.042;
+    const shakePitch = Math.cos(elapsed * 78.0) * hitShake * 0.036;
+
     // 哨戒模式平滑巡航扫描（幅度克制，确保特写镜头中稳定构图）
-    yawGroup.rotation.y = Math.sin(elapsed * 0.55) * 0.28;
-    pitchGroup.rotation.x = -0.04 + Math.sin(elapsed * 0.85) * 0.045;
+    yawGroup.rotation.y = Math.sin(elapsed * 0.55) * 0.28 + shakeYaw;
+    pitchGroup.rotation.x = -0.04 + Math.sin(elapsed * 0.85) * 0.045 + shakePitch;
     radarGroup.rotation.y = elapsed * 1.9;
   }
 
@@ -477,6 +489,7 @@ export function createSentryTurret(materials, options = {}) {
     radarGroup,
     muzzleLeft,
     muzzleRight,
+    triggerHitImpulse,
     update,
     dispose() {
       ammoBoxTex.dispose();

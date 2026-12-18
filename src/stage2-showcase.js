@@ -246,7 +246,7 @@ export function attachStage2Showcase(stage1, camera, bakedAssets) {
     const isFps = Boolean(preset?.isFps);
     fpsWeaponRig.visible = isFps;
 
-    if (preset?.id === 's2-0') {
+    if (isFps) {
       if (heroKeyLight.parent !== camera) camera.add(heroKeyLight);
       if (heroRimLight.parent !== camera) camera.add(heroRimLight);
       heroKeyLight.color.setHex(0x98e4ff);
@@ -319,8 +319,18 @@ export function attachStage2Showcase(stage1, camera, bakedAssets) {
     }
   }
 
+  let externalFpsWeaponDriver = false;
+  const jammerBaseColor = new THREE.Color(0xff5238);
+  const jammerFlashColor = new THREE.Color(0x9af6ff);
+
+  function setExternalFpsWeaponDriver(enabled) {
+    externalFpsWeaponDriver = Boolean(enabled);
+  }
+
   function update(dt, elapsed) {
-    jammerCoreLight.intensity = 16.5 + 3.4 * Math.sin(elapsed * 2.8);
+    const hitFlash = signalJammer.getHitFlash ? signalJammer.getHitFlash() : 0;
+    jammerCoreLight.intensity = 16.5 + 3.4 * Math.sin(elapsed * 2.8) + hitFlash * 24.0;
+    jammerCoreLight.color.copy(jammerBaseColor).lerp(jammerFlashColor, hitFlash * 0.72);
 
     signalJammer.update(dt, elapsed);
     patrolDrone.update(dt, elapsed);
@@ -329,16 +339,18 @@ export function attachStage2Showcase(stage1, camera, bakedAssets) {
 
     if (fpsWeaponRig.visible) {
       fpsRifle.update(dt, elapsed);
-      fpsRifle.group.position.set(
-        fpsBasePos.x + Math.sin(elapsed * 1.45) * 0.0020,
-        fpsBasePos.y + Math.sin(elapsed * 2.9) * 0.0018,
-        fpsBasePos.z
-      );
-      fpsRifle.group.rotation.set(
-        fpsBaseRot.x + Math.sin(elapsed * 2.9) * 0.0022,
-        fpsBaseRot.y + Math.cos(elapsed * 1.45) * 0.0022,
-        fpsBaseRot.z
-      );
+      if (!externalFpsWeaponDriver) {
+        fpsRifle.group.position.set(
+          fpsBasePos.x + Math.sin(elapsed * 1.45) * 0.0020,
+          fpsBasePos.y + Math.sin(elapsed * 2.9) * 0.0018,
+          fpsBasePos.z
+        );
+        fpsRifle.group.rotation.set(
+          fpsBaseRot.x + Math.sin(elapsed * 2.9) * 0.0022,
+          fpsBaseRot.y + Math.cos(elapsed * 1.45) * 0.0022,
+          fpsBaseRot.z
+        );
+      }
     }
   }
 
@@ -346,6 +358,10 @@ export function attachStage2Showcase(stage1, camera, bakedAssets) {
     root: stage2Root,
     allPresets,
     stage2Presets,
+    fpsWeaponRig,
+    fpsBasePos,
+    fpsBaseRot,
+    setExternalFpsWeaponDriver,
     assets: {
       fpsRifle,
       showcaseRifle,

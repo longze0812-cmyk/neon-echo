@@ -438,13 +438,45 @@ export function createSignalJammer(materials, options = {}) {
   rfWaveRing.position.set(0, 0.58, 0);
   antennaGroup.add(rfWaveRing);
 
+  let hitFlash = 0.0;
+  let hitShake = 0.0;
+
+  function triggerHitFlash(strength = 1.0) {
+    hitFlash = Math.min(1.0, Math.max(hitFlash, strength));
+    hitShake = Math.min(1.0, Math.max(hitShake, strength));
+    coreShaderMat.uniforms.uHitFlash.value = hitFlash;
+  }
+
+  function setHitFlashImmediate(val) {
+    hitFlash = Math.max(0, Math.min(1, val));
+    hitShake = hitFlash * 0.8;
+    coreShaderMat.uniforms.uHitFlash.value = hitFlash;
+  }
+
+  function getHitFlash() {
+    return hitFlash;
+  }
+
   function update(dt, elapsed) {
-    emitterRingGroup.rotation.y = elapsed * 0.65;
+    if (hitFlash > 0) {
+      hitFlash = Math.max(0, hitFlash - dt * 5.8);
+      coreShaderMat.uniforms.uHitFlash.value = hitFlash;
+    }
+    if (hitShake > 0) {
+      hitShake = Math.max(0, hitShake - dt * 6.5);
+    }
+
+    const shakeAmp = hitShake * 0.018;
+    coreGroup.position.x = Math.sin(elapsed * 95.0) * shakeAmp;
+    coreGroup.position.z = Math.cos(elapsed * 82.0) * shakeAmp;
+    antennaGroup.rotation.z = Math.sin(elapsed * 88.0) * hitShake * 0.032;
+
+    emitterRingGroup.rotation.y = elapsed * (0.65 + hitFlash * 1.4);
     rfWaveRing.rotation.y = -elapsed * 0.9;
     rfWaveRing.position.y = 0.58 + Math.sin(elapsed * 2.2) * 0.06;
 
-    // 3 片护甲鳍片随核心脉动做极微幅的机械呼吸张合
-    const breath = Math.sin(elapsed * 2.8) * 0.018;
+    // 3 片护甲鳍片随核心脉动与受击微抖张合
+    const breath = Math.sin(elapsed * 2.8) * 0.018 + hitShake * 0.038;
     syncFinTransforms(baseDeployAngle + breath);
   }
 
@@ -452,10 +484,15 @@ export function createSignalJammer(materials, options = {}) {
     group: root,
     baseGroup,
     coreGroup,
+    coreColumn,
+    coreShaderMat,
     finInstancedMeshes,
     antennaGroup,
     emitterRingGroup,
     setDeployProgress,
+    triggerHitFlash,
+    setHitFlashImmediate,
+    getHitFlash,
     update,
     dispose() {
       jammerPlaqueTex.dispose();

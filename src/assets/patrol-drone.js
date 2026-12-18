@@ -370,13 +370,56 @@ export function createPatrolDrone(materials, options = {}) {
 
   // 预警红色扫描激光细束（起点精确锚定于激光准直镜口中心 [0.118, -0.020, 0.078]！）
   const laserMat = createLaserBeamMaterial(0xff1634, 0.72);
-  const laserGeo = new THREE.CylinderGeometry(0.0060, 0.0018, 3.6, 10, 1, true);
+  const laserGeo = new THREE.CylinderGeometry(0.0060, 0.0018, 4.4, 10, 1, true);
   laserGeo.rotateX(Math.PI * 0.5);
-  laserGeo.translate(0, 0, 1.8);
+  laserGeo.translate(0, 0, 2.2);
   const laserBeam = new THREE.Mesh(laserGeo, laserMat);
   laserBeam.position.set(0.118, -0.020, 0.078);
   laserBeam.rotation.x = 0.16;
   eyeGroup.add(laserBeam);
+
+  // 阶段 3：激光口红线预警充能星芒（仅在充能 level > 0.05 时显示，单 Draw Call）
+  const chargeFlareMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCharge: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uCharge;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float core = exp(-r * r * 20.0);
+        float halo = exp(-r * r * 5.2) * 0.42;
+        float horizStreak = exp(-abs(p.y) * 20.0) * exp(-abs(p.x) * 2.6) * 0.92;
+        float vertStreak = exp(-abs(p.x) * 22.0) * exp(-abs(p.y) * 4.0) * 0.38;
+        float glow = (core * 1.25 + halo + horizStreak + vertStreak) * uCharge;
+        if (glow < 0.015) discard;
+        vec3 col = mix(vec3(2.35, 0.08, 0.18), vec3(2.7, 0.85, 0.72), clamp(core * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col * glow, clamp(glow, 0.0, 0.95));
+      }
+    `,
+  });
+  const chargeFlareGeo = new THREE.PlaneGeometry(0.28, 0.16);
+  const chargeFlare = new THREE.Mesh(chargeFlareGeo, chargeFlareMat);
+  chargeFlare.position.set(0.118, -0.020, 0.092);
+  chargeFlare.visible = false;
+  eyeGroup.add(chargeFlare);
+
+  const chargeLight = new THREE.PointLight(0xff1432, 0, 3.6, 1.9);
+  chargeLight.position.set(0.118, -0.015, 0.14);
+  eyeGroup.add(chargeLight);
 
   // =========================================================================
   // 4. 底部双轴挂架脉冲炮管（gunPodGroup —— 压暗顶部机壳防镜面过曝，清晰展现炮管与铜电容结构）
@@ -422,24 +465,69 @@ export function createPatrolDrone(materials, options = {}) {
   muzzlePoint.position.set(0, -0.055, 0.425);
   gunPodGroup.add(muzzlePoint);
 
+  let warningCharge = 0.0;
+  let lockedScanYaw = null;
+  let lockedLaserPitch = null;
+  let hitFlinchPitch = 0.0;
+  let hitFlinchRoll = 0.0;
+  let hitFlinchZ = 0.0;
+  let hitShakeTimer = 0.0;
+
+  function setWarningCharge(level, opts = {}) {
+    warningCharge = Math.max(0, Math.min(1, level));
+    if (opts.scanYaw !== undefined) lockedScanYaw = opts.scanYaw;
+    if (opts.laserPitch !== undefined) lockedLaserPitch = opts.laserPitch;
+    laserMat.uniforms.uCharge.value = warningCharge;
+    // 保持纤细锐利高能红线，不发胖成光棒
+    const beamScale = 1.0 + warningCharge * 0.55;
+    laserBeam.scale.set(beamScale, beamScale, 1.0);
+    chargeFlareMat.uniforms.uCharge.value = warningCharge;
+    chargeFlare.visible = warningCharge > 0.02;
+    const flareScale = 0.65 + warningCharge * 0.55;
+    chargeFlare.scale.set(flareScale, flareScale, 1);
+    chargeLight.intensity = warningCharge * 4.8;
+  }
+
+  function clearLockOverride() {
+    lockedScanYaw = null;
+    lockedLaserPitch = null;
+  }
+
+  function triggerHitImpulse(strength = 1.0) {
+    hitFlinchPitch = -0.14 * strength;
+    hitFlinchRoll = (Math.random() > 0.5 ? 1 : -1) * 0.11 * strength;
+    hitFlinchZ = -0.08 * strength;
+    hitShakeTimer = 0.24;
+  }
+
   function update(dt, elapsed) {
-    // 悬浮微幅呼吸与姿态稳定晃动
-    bodyPivot.position.y = Math.sin(elapsed * 2.1) * 0.048;
-    bodyPivot.rotation.z = Math.sin(elapsed * 1.35) * 0.032;
-    bodyPivot.rotation.x = Math.cos(elapsed * 1.1) * 0.022;
+    // 阻尼回稳受击抖动冲量
+    const flinchDecay = Math.exp(-dt * 11.5);
+    hitFlinchPitch *= flinchDecay;
+    hitFlinchRoll *= flinchDecay;
+    hitFlinchZ *= flinchDecay;
+    if (hitShakeTimer > 0) hitShakeTimer = Math.max(0, hitShakeTimer - dt);
+    const jitter = hitShakeTimer > 0 ? Math.sin(elapsed * 85.0) * hitShakeTimer * 0.065 : 0;
+
+    // 悬浮微幅呼吸与姿态稳定晃动 + 受击反冲
+    bodyPivot.position.y = Math.sin(elapsed * 2.1) * 0.048 + jitter * 0.35;
+    bodyPivot.position.z = hitFlinchZ;
+    bodyPivot.rotation.z = Math.sin(elapsed * 1.35) * 0.032 + hitFlinchRoll + jitter;
+    bodyPivot.rotation.x = Math.cos(elapsed * 1.1) * 0.022 + hitFlinchPitch;
 
     // 4 个涵道涡扇高速顺逆旋转（单一 InstancedMesh 实时更新实例矩阵）
     for (let i = 0; i < thrusterConfigs.length; i++) {
-      rotorAngles[i] += dt * 22.0 * thrusterConfigs[i].spinDir;
+      rotorAngles[i] += dt * (22.0 + warningCharge * 12.0) * thrusterConfigs[i].spinDir;
       rotorSpinMat.makeRotationY(rotorAngles[i]);
       rotorFinalMat.multiplyMatrices(rotorBaseMats[i], rotorSpinMat);
       rotorInstanced.setMatrixAt(i, rotorFinalMat);
     }
     rotorInstanced.instanceMatrix.needsUpdate = true;
 
-    // 正面独眼与预警激光柔和左右扫描
-    const scanYaw = Math.sin(elapsed * 0.95) * 0.22;
+    // 正面独眼与预警激光扫描（支持红线锁定定格角度覆盖）
+    const scanYaw = lockedScanYaw !== null ? lockedScanYaw : Math.sin(elapsed * 0.95) * 0.22;
     eyeGroup.rotation.y = scanYaw;
+    laserBeam.rotation.x = lockedLaserPitch !== null ? lockedLaserPitch : 0.16;
     gunPodGroup.rotation.y = scanYaw * 0.65;
     gunPodGroup.rotation.x = 0.08 + Math.sin(elapsed * 0.7) * 0.04;
   }
@@ -451,6 +539,10 @@ export function createPatrolDrone(materials, options = {}) {
     gunPodGroup,
     rotorInstanced,
     muzzlePoint,
+    laserBeam,
+    setWarningCharge,
+    clearLockOverride,
+    triggerHitImpulse,
     update,
     dispose() {
       droneStencilTex.dispose();
@@ -458,6 +550,8 @@ export function createPatrolDrone(materials, options = {}) {
       plumeMat.dispose();
       laserGeo.dispose();
       laserMat.dispose();
+      chargeFlareGeo.dispose();
+      chargeFlareMat.dispose();
     },
   };
 }

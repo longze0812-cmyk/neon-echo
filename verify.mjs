@@ -11,6 +11,7 @@ const WEBGL_ARGS = [
   '--enable-webgl',
   '--ignore-gpu-blocklist',
   '--enable-unsafe-swiftshader',
+  '--autoplay-policy=no-user-gesture-required',
 ];
 
 async function waitFrames(page, count = 6) {
@@ -55,7 +56,7 @@ async function measureFps(page, durationMs = 1200) {
 function prepareScreenshotsDir() {
   fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
   for (const file of fs.readdirSync(SCREENSHOTS_DIR)) {
-    if (file.startsWith('stage2-') && file.endsWith('.png')) {
+    if (file.startsWith('stage3-') && file.endsWith('.png')) {
       fs.unlinkSync(path.join(SCREENSHOTS_DIR, file));
     }
   }
@@ -85,7 +86,7 @@ async function main() {
     const targetUrl = `http://127.0.0.1:${port}/`;
     console.log(`[verify] Vite 内部服务已启动: ${targetUrl}`);
 
-    // 2. 通过 playwright-core 启动本机 Chrome（开启 WebGL 硬件 GPU 加速，不下载浏览器本体）
+    // 2. 通过 playwright-core 启动本机 Chrome（开启 WebGL 硬件 GPU 加速，严禁下载额外浏览器本体）
     browser = await chromium.launch({
       channel: 'chrome',
       headless: true,
@@ -135,58 +136,75 @@ async function main() {
       };
     });
 
-    // 强制锁定 HIGH 画质并调用 startGame() 等待帧率与着色器稳定
+    // 强制锁定 HIGH 画质并进入 S2-0 FPS 靶场视角
     await page.evaluate(() => {
       window.__DEBUG__.setQuality('high');
       window.__DEBUG__.startGame();
     });
     await waitFrames(page, 14);
 
+    // 4. 自检 src/audio.js 全部纯代码 Web Audio 音效节点构建与波形合成无异常
+    const audioTest = await page.evaluate(async () => window.__DEBUG__.testAudioEngine());
+
+    // 5. 触发实时 6 连射并实测开火峰值时的稳定 FPS 与峰值 Draw Calls
+    await page.evaluate(() => {
+      window.__DEBUG__.triggerBurst(6);
+    });
     const measuredFps = await measureFps(page, 1200);
+    const liveBurstMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
 
-    // 4. 依次遍历 5 个阶段 2 英雄资产验收机位（s2-0 ~ s2-4），截图保存至 screenshots/stage2-0.png ~ stage2-4.png
+    // 6. 依次触发并截取 5 张阶段 3 确定性动态定格图（screenshots/stage3-0.png ~ stage3-4.png）
     prepareScreenshotsDir();
-    const presets = await page.evaluate(() => window.__DEBUG__.getCameraPresets());
-    const stage2Presets = presets.filter((p) => p.stage === 2 || String(p.id || '').startsWith('s2-'));
-    const targetPresets = stage2Presets.length >= 5 ? stage2Presets.slice(0, 5) : presets.slice(-5);
+    const stage3Shots = await page.evaluate(() => window.__DEBUG__.getStage3Shots());
+    const shotCount = Math.max(5, stage3Shots.length);
 
-    const presetMetrics = [];
-    for (let i = 0; i < targetPresets.length; i += 1) {
-      const p = targetPresets[i];
-      await page.evaluate((idx) => {
-        window.__DEBUG__.applyCameraPreset(idx);
-      }, p.index);
-      await waitFrames(page, 10);
-      await page.waitForTimeout(140);
+    const shotMetrics = [];
+    for (let i = 0; i < shotCount; i += 1) {
+      const info = await page.evaluate((idx) => window.__DEBUG__.applyStage3Shot(idx), i);
+      await waitFrames(page, 8);
+      await page.waitForTimeout(100);
 
       const m = await page.evaluate(() => window.__DEBUG__.getMetrics());
-      presetMetrics.push({ slot: `stage2-${i}`, presetIndex: p.index, id: p.id, name: p.name, ...m });
+      shotMetrics.push({
+        slot: `stage3-${i}`,
+        id: info?.id || `s3-${i}`,
+        name: info?.name || '',
+        ammo: info?.ammo,
+        activePools: info?.poolStats?.active || null,
+        ...m,
+      });
 
-      const outPath = path.join(SCREENSHOTS_DIR, `stage2-${i}.png`);
+      const outPath = path.join(SCREENSHOTS_DIR, `stage3-${i}.png`);
       await page.screenshot({ path: outPath });
       savedScreenshots.push(path.relative(process.cwd(), outPath).replace(/\\/g, '/'));
     }
 
-    // 额外校验 showTestBench() 接口可用
+    // 额外校验 showTestBench() 与基础 getCameraPresets() 兼容完好
     const testBenchOk = await page.evaluate(() => Boolean(window.__DEBUG__.showTestBench()));
+    const presetCount = await page.evaluate(() => window.__DEBUG__.getCameraPresets().length);
 
-    // 切回 S2-0 并汇总最大 Draw Calls 与代表性渲染指标
-    await page.evaluate((idx) => {
-      window.__DEBUG__.applyCameraPreset(idx);
-    }, targetPresets[0].index);
+    // 切回 FPS 可交互靶场视角
+    await page.evaluate(() => {
+      window.__DEBUG__.startGame();
+    });
     await waitFrames(page, 6);
 
-    const maxDrawCalls = Math.max(...presetMetrics.map((m) => m.drawCalls || 0));
-    const maxTriangles = Math.max(...presetMetrics.map((m) => m.triangles || 0));
+    const allDc = [...shotMetrics.map((m) => m.drawCalls || 0), liveBurstMetrics.drawCalls || 0];
+    const allTri = [...shotMetrics.map((m) => m.triangles || 0), liveBurstMetrics.triangles || 0];
+    const maxDrawCalls = Math.max(...allDc);
+    const maxTriangles = Math.max(...allTri);
     const finalMetrics = await page.evaluate(() => window.__DEBUG__.getMetrics());
+
     const report = {
-      stage: 2,
+      stage: 3,
       url: targetUrl,
       viewport: VIEWPORT,
       webgl: webglInfo,
       testBenchOk,
+      presetCount,
+      audioTest,
       fps: measuredFps,
-      debugFps: finalMetrics.fps,
+      liveBurstFps: liveBurstMetrics.fps,
       drawCalls: finalMetrics.drawCalls,
       maxDrawCalls,
       triangles: finalMetrics.triangles,
@@ -196,28 +214,29 @@ async function main() {
       quality: finalMetrics.quality,
       errorCount: errors.length,
       errors,
-      presetMetrics,
+      shotMetrics,
       screenshots: savedScreenshots,
     };
 
-    console.log('\n========== NEON ECHO 自动质检报告 ==========');
+    console.log('\n========== NEON ECHO 阶段 3 自动质检报告 ==========');
     console.log(JSON.stringify(report, null, 2));
-    console.log('============================================\n');
+    console.log('===================================================\n');
 
     const passed =
       errors.length === 0 &&
-      measuredFps >= 45 &&
-      maxDrawCalls <= 150 &&
+      Boolean(audioTest?.ok) &&
+      measuredFps >= 60 &&
+      maxDrawCalls <= 115 &&
       savedScreenshots.length >= 5;
 
     if (!passed) {
       console.error(
-        `[verify] 未达到全部验收门槛: errors=${errors.length}, fps=${measuredFps} (>=45), maxDrawCalls=${maxDrawCalls} (<=150)`
+        `[verify] 未达到阶段 3 全部验收门槛: errors=${errors.length}, audioOk=${audioTest?.ok}, fps=${measuredFps} (>=60), maxDrawCalls=${maxDrawCalls} (<=115)`
       );
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify] 全部硬性门槛达标: 0 报错 | ${measuredFps} FPS | max ${maxDrawCalls} Draw Calls | ${savedScreenshots.length} 张截图`
+        `[verify] 阶段 3 全部硬性门槛达标: 0 报错 | Audio OK (${audioTest.soundCount} sounds) | ${measuredFps} FPS | peak ${maxDrawCalls} Draw Calls (<=115) | ${savedScreenshots.length} 张截图`
       );
     }
   } finally {
